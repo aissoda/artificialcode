@@ -1,0 +1,2 @@
+# artificialcode
+Vibe Code repo
