@@ -1,0 +1,5 @@
+<resources>
+    <string name="mode_system">Ikut sistem</string>
+    <string name="mode_light">Cerah</string>
+    <string name="mode_dark">Gelap</string>
+</resources>

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="knowledge_subtitle">Pustaka, pembelajaran dan nota anda sendiri. Semuanya kekal dalam peranti ini.</string>
+    <string name="knowledge_search">Cari</string>
+    <string name="knowledge_open_menu">Buka menu navigasi</string>
+    <string name="knowledge_search_hint">Cari dokumen, nota dan pembelajaran</string>
+    <string name="knowledge_search_clear">Kosongkan carian</string>
+    <string name="knowledge_searching">Mencari…</string>
+    <string name="knowledge_layout_grid">Grid</string>
+    <string name="knowledge_layout_list">Senarai</string>
+    <string name="knowledge_reorder_hint">Tekan lama dan seret panel untuk mengubah susunannya.</string>
+    <string name="knowledge_move_earlier">Alih lebih awal</string>
+    <string name="knowledge_move_later">Alih lebih lewat</string>
+    <string name="knowledge_back">Kembali</string>
+
+    <string name="knowledge_pane_recents">Terkini</string>
+    <string name="knowledge_pane_recents_desc">Dokumen yang baru dibuka</string>
+    <string name="knowledge_pane_browse">Layari</string>
+    <string name="knowledge_pane_browse_desc">Koleksi dan teks yang diimport</string>
+    <string name="knowledge_pane_learnings">Pembelajaran</string>
+    <string name="knowledge_pane_learnings_desc">Petikan yang anda simpan untuk diingati</string>
+    <string name="knowledge_pane_baitulhikmah">BaitulHikmah</string>
+    <string name="knowledge_pane_baitulhikmah_desc">Koleksi hikmah anda</string>
+    <string name="knowledge_pane_muktayat">Muktayat</string>
+    <string name="knowledge_pane_muktayat_desc">Bacaan pilihan</string>
+    <string name="knowledge_pane_notes">Nota</string>
+    <string name="knowledge_pane_notes_desc">Nota peribadi anda</string>
+
+    <string name="knowledge_import">Import teks</string>
+    <string name="knowledge_import_hint">Fail teks biasa disalin ke dalam aplikasi. Tiada apa dimuat naik.</string>
+    <string name="knowledge_imported_count">%1$d fail diimport</string>
+    <string name="knowledge_import_failed_unsupported">Hanya fail teks biasa boleh diimport.</string>
+    <string name="knowledge_import_failed_too_large">Fail ini terlalu besar untuk diimport.</string>
+    <string name="knowledge_import_failed_empty">Fail ini tiada teks yang boleh dibaca.</string>
+    <string name="knowledge_import_failed_unreadable">Fail ini tidak dapat dibaca.</string>
+    <string name="knowledge_shelf_import">Import di sini</string>
+
+    <string name="knowledge_empty_recents">Belum ada dokumen dibuka.</string>
+    <string name="knowledge_empty_documents">Belum ada dokumen diimport.</string>
+    <string name="knowledge_empty_learnings">Belum ada pembelajaran disimpan.</string>
+    <string name="knowledge_empty_notes">Belum ada nota ditulis.</string>
+    <string name="knowledge_empty_shelf">Belum ada apa-apa dalam koleksi ini.</string>
+    <string name="knowledge_empty_search">Tiada dokumen, nota atau pembelajaran yang sepadan.</string>
+
+    <string name="knowledge_open">Buka</string>
+    <string name="knowledge_delete">Hapus</string>
+    <string name="knowledge_edit">Edit</string>
+    <string name="knowledge_cancel">Batal</string>
+    <string name="knowledge_save">Simpan</string>
+    <string name="knowledge_close">Tutup</string>
+    <string name="knowledge_confirm">Hapus</string>
+
+    <string name="knowledge_collection_all">Semua</string>
+    <string name="knowledge_collection_unfiled">Tidak difailkan</string>
+    <string name="knowledge_collection_new">Koleksi baharu</string>
+    <string name="knowledge_collection_name">Nama koleksi</string>
+    <string name="knowledge_collection_create">Cipta</string>
+    <string name="knowledge_collection_assign">Pindah ke koleksi</string>
+    <string name="knowledge_collection_created">Koleksi dicipta</string>
+
+    <string name="knowledge_document_delete_title">Hapus dokumen?</string>
+    <string name="knowledge_document_delete_text">“%1$s” dan teks tersimpan akan dipadam dari peranti ini.</string>
+    <string name="knowledge_note_delete_title">Hapus nota?</string>
+    <string name="knowledge_note_delete_text">“%1$s” akan dipadam.</string>
+    <string name="knowledge_learning_delete_title">Hapus pembelajaran?</string>
+    <string name="knowledge_learning_delete_text">“%1$s” akan dipadam.</string>
+    <string name="knowledge_collection_delete_action">Hapus koleksi “%1$s”</string>
+    <string name="knowledge_collection_delete_title">Hapus koleksi?</string>
+    <string name="knowledge_collection_delete_text">“%1$s” akan dipadam. Dokumennya kekal dan menjadi tidak difailkan.</string>
+
+    <string name="knowledge_note_add">Nota baharu</string>
+    <string name="knowledge_note_edit">Edit nota</string>
+    <string name="knowledge_title_field">Tajuk</string>
+    <string name="knowledge_note_body">Nota</string>
+    <string name="knowledge_note_filter_all">Semua</string>
+    <string name="knowledge_note_filter_open">Terbuka</string>
+    <string name="knowledge_note_filter_completed">Selesai</string>
+    <string name="knowledge_note_mark_complete">Tanda selesai</string>
+    <string name="knowledge_note_mark_open">Tanda terbuka</string>
+    <string name="knowledge_learning_add">Pembelajaran baharu</string>
+    <string name="knowledge_learning_body">Petikan</string>
+    <string name="knowledge_learning_source">Sumber (pilihan)</string>
+
+    <string name="knowledge_source">Sumber: %1$s</string>
+    <string name="knowledge_untitled">Tanpa tajuk</string>
+    <string name="knowledge_chars">%1$d aksara</string>
+    <string name="knowledge_imported_on">Diimport %1$s</string>
+    <string name="knowledge_updated_on">Dikemas kini %1$s</string>
+
+    <string name="knowledge_kind_document">Dokumen</string>
+    <string name="knowledge_kind_note">Nota</string>
+    <string name="knowledge_kind_learning">Pembelajaran</string>
+    <string name="knowledge_reader_missing">Teks tersimpan untuk dokumen ini tidak tersedia.</string>
+    <string name="knowledge_error_generic">Ada masalah. Cuba lagi.</string>
+    <string name="knowledge_busy">Sedang diproses…</string>
+    <string name="knowledge_storage_failed">Perubahan anda tidak dapat disimpan. Ilmu sedia ada tidak diubah.</string>
+    <string name="knowledge_store_unreadable">Ilmu tersimpan tidak dapat dibaca. Tiada apa diubah. Betulkan atau pulihkan fail, kemudian cuba lagi.</string>
+    <string name="knowledge_import_failed_storage">Fail ini tidak dapat disimpan dengan selamat. Tiada apa diimport.</string>
+    <string name="knowledge_retry">Cuba lagi</string>
+</resources>

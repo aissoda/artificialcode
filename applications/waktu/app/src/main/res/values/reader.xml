@@ -1,0 +1,21 @@
+<resources>
+    <string name="knowledge_title">Knowledge</string>
+    <string name="read_resume">Continue reading</string>
+    <string name="read_saved">Saved pages and ayat</string>
+    <string name="read_chapters">Chapters</string>
+    <string name="read_empty">No saved pages or ayat yet.</string>
+    <string name="read_page">Page %1$d</string>
+    <string name="read_focus">Enter focus mode</string>
+    <string name="read_exit">Exit focus mode</string>
+    <string name="read_tools">Show reading tools</string>
+    <string name="read_bookmark">Toggle page bookmark</string>
+    <string name="read_save">Save or remove an ayat</string>
+    <string name="read_settings">Reading settings</string>
+    <string name="read_size">Text size: %1$d</string>
+    <string name="read_contrast">High-contrast focus control</string>
+    <string name="read_surah_heading">Surah %1$d, %2$s calligraphy</string>
+    <string name="read_verse_reference">%1$s · Page %2$d</string>
+    <string name="read_brightness">Reading brightness: %1$d%%</string>
+    <string name="read_drag_dock">Drag reading toolbar</string>
+    <string name="read_drag_exit">Drag focus exit control</string>
+</resources>

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="knowledge_subtitle">Your own local library, learnings and notes. Everything stays on this device.</string>
+    <string name="knowledge_search">Search</string>
+    <string name="knowledge_open_menu">Open navigation menu</string>
+    <string name="knowledge_search_hint">Search documents, notes and learnings</string>
+    <string name="knowledge_search_clear">Clear search</string>
+    <string name="knowledge_searching">Searching…</string>
+    <string name="knowledge_layout_grid">Grid</string>
+    <string name="knowledge_layout_list">List</string>
+    <string name="knowledge_reorder_hint">Hold and drag a pane to change its order.</string>
+    <string name="knowledge_move_earlier">Move earlier</string>
+    <string name="knowledge_move_later">Move later</string>
+    <string name="knowledge_back">Back</string>
+
+    <string name="knowledge_pane_recents">Recents</string>
+    <string name="knowledge_pane_recents_desc">Recently opened documents</string>
+    <string name="knowledge_pane_browse">Browse</string>
+    <string name="knowledge_pane_browse_desc">Collections and imported texts</string>
+    <string name="knowledge_pane_learnings">Learnings</string>
+    <string name="knowledge_pane_learnings_desc">Passages you saved to remember</string>
+    <string name="knowledge_pane_baitulhikmah">BaitulHikmah</string>
+    <string name="knowledge_pane_baitulhikmah_desc">Your wisdom collection</string>
+    <string name="knowledge_pane_muktayat">Muktayat</string>
+    <string name="knowledge_pane_muktayat_desc">Selected readings</string>
+    <string name="knowledge_pane_notes">Notes</string>
+    <string name="knowledge_pane_notes_desc">Your own notes</string>
+
+    <string name="knowledge_import">Import text</string>
+    <string name="knowledge_import_hint">Plain text files are copied into the app. Nothing is uploaded.</string>
+    <string name="knowledge_imported_count">Imported %1$d file(s)</string>
+    <string name="knowledge_import_failed_unsupported">Only plain text files can be imported.</string>
+    <string name="knowledge_import_failed_too_large">This file is too large to import.</string>
+    <string name="knowledge_import_failed_empty">This file has no readable text.</string>
+    <string name="knowledge_import_failed_unreadable">This file could not be read.</string>
+    <string name="knowledge_shelf_import">Import here</string>
+
+    <string name="knowledge_empty_recents">No document has been opened yet.</string>
+    <string name="knowledge_empty_documents">No document has been imported yet.</string>
+    <string name="knowledge_empty_learnings">No learning has been saved yet.</string>
+    <string name="knowledge_empty_notes">No note has been written yet.</string>
+    <string name="knowledge_empty_shelf">Nothing is filed in this collection yet.</string>
+    <string name="knowledge_empty_search">No matching document, note or learning.</string>
+
+    <string name="knowledge_open">Open</string>
+    <string name="knowledge_delete">Delete</string>
+    <string name="knowledge_edit">Edit</string>
+    <string name="knowledge_cancel">Cancel</string>
+    <string name="knowledge_save">Save</string>
+    <string name="knowledge_close">Close</string>
+    <string name="knowledge_confirm">Delete</string>
+
+    <string name="knowledge_collection_all">All</string>
+    <string name="knowledge_collection_unfiled">Unfiled</string>
+    <string name="knowledge_collection_new">New collection</string>
+    <string name="knowledge_collection_name">Collection name</string>
+    <string name="knowledge_collection_create">Create</string>
+    <string name="knowledge_collection_assign">Move to collection</string>
+    <string name="knowledge_collection_created">Collection created</string>
+
+    <string name="knowledge_document_delete_title">Delete document?</string>
+    <string name="knowledge_document_delete_text">“%1$s” and its stored text will be removed from this device.</string>
+    <string name="knowledge_note_delete_title">Delete note?</string>
+    <string name="knowledge_note_delete_text">“%1$s” will be removed.</string>
+    <string name="knowledge_learning_delete_title">Delete learning?</string>
+    <string name="knowledge_learning_delete_text">“%1$s” will be removed.</string>
+    <string name="knowledge_collection_delete_action">Delete collection “%1$s”</string>
+    <string name="knowledge_collection_delete_title">Delete collection?</string>
+    <string name="knowledge_collection_delete_text">“%1$s” will be removed. Its documents stay and become unfiled.</string>
+
+    <string name="knowledge_note_add">New note</string>
+    <string name="knowledge_note_edit">Edit note</string>
+    <string name="knowledge_title_field">Title</string>
+    <string name="knowledge_note_body">Note</string>
+    <string name="knowledge_note_filter_all">All</string>
+    <string name="knowledge_note_filter_open">Open</string>
+    <string name="knowledge_note_filter_completed">Completed</string>
+    <string name="knowledge_note_mark_complete">Mark complete</string>
+    <string name="knowledge_note_mark_open">Mark open</string>
+    <string name="knowledge_learning_add">New learning</string>
+    <string name="knowledge_learning_body">Passage</string>
+    <string name="knowledge_learning_source">Source (optional)</string>
+
+    <string name="knowledge_source">Source: %1$s</string>
+    <string name="knowledge_untitled">Untitled</string>
+    <string name="knowledge_chars">%1$d characters</string>
+    <string name="knowledge_imported_on">Imported %1$s</string>
+    <string name="knowledge_updated_on">Updated %1$s</string>
+
+    <string name="knowledge_kind_document">Document</string>
+    <string name="knowledge_kind_note">Note</string>
+    <string name="knowledge_kind_learning">Learning</string>
+    <string name="knowledge_reader_missing">The stored text for this document is unavailable.</string>
+    <string name="knowledge_error_generic">Something went wrong. Try again.</string>
+    <string name="knowledge_busy">Working…</string>
+    <string name="knowledge_storage_failed">Could not save your change. Existing knowledge was left untouched.</string>
+    <string name="knowledge_store_unreadable">Saved knowledge could not be read. Nothing was changed. Fix or restore the file, then retry.</string>
+    <string name="knowledge_import_failed_storage">This file could not be stored safely. Nothing was imported.</string>
+    <string name="knowledge_retry">Retry</string>
+</resources>

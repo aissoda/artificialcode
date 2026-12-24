@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Waktu</string>
+    <string name="mode_system">Follow system</string>
+    <string name="mode_light">Light</string>
+    <string name="mode_dark">Dark</string>
+</resources>

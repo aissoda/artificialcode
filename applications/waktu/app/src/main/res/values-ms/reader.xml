@@ -1,0 +1,21 @@
+<resources>
+    <string name="knowledge_title">Ilmu</string>
+    <string name="read_resume">Sambung bacaan</string>
+    <string name="read_saved">Halaman dan ayat tersimpan</string>
+    <string name="read_chapters">Surah</string>
+    <string name="read_empty">Belum ada halaman atau ayat tersimpan.</string>
+    <string name="read_page">Halaman %1$d</string>
+    <string name="read_focus">Masuk mod fokus</string>
+    <string name="read_exit">Keluar mod fokus</string>
+    <string name="read_tools">Tunjuk alat bacaan</string>
+    <string name="read_bookmark">Tukar penanda halaman</string>
+    <string name="read_save">Simpan atau keluarkan ayat</string>
+    <string name="read_settings">Tetapan bacaan</string>
+    <string name="read_size">Saiz teks: %1$d</string>
+    <string name="read_contrast">Butang fokus kontras tinggi</string>
+    <string name="read_surah_heading">Kaligrafi surah %1$d, %2$s</string>
+    <string name="read_verse_reference">%1$s · Halaman %2$d</string>
+    <string name="read_brightness">Kecerahan bacaan: %1$d%%</string>
+    <string name="read_drag_dock">Seret bar alat bacaan</string>
+    <string name="read_drag_exit">Seret butang keluar fokus</string>
+</resources>
