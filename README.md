@@ -1,2 +1,34 @@
-# artificialcode
-Vibe Code repo
+# Artificialcode
+
+Open Herdr Desktop and select **Artificialcode → Architect**. Describe the
+app there. Approve the design and allow the scoped `approve` command once.
+Architect assigns work to Developer, Researcher, Reviewer and QA. Verify,
+Git and Runtime are utility shells. `/project`, `/status`, `/pause`,
+`/resume`, `/delegate`, `/review` and `/handoff` are available in Architect.
+
+## Set up a clone
+
+Use a POSIX host with Python 3.9+, Git, OpenCode V2 and Herdr Desktop with
+both CLIs. Tested on macOS with OpenCode 2.6.7, hc 0.1.23 and herdr-app
+0.1.21. Sign into your own providers, verify model access, review the local
+configuration and open Herdr Desktop. From the checkout root run:
+
+```sh
+python3 scripts/verify.py
+python3 scripts/doctor.py
+python3 .herdr/bootstrap.py
+python3 .herdr/bootstrap.py --apply
+```
+
+Setup resolves this clone's path and creates five local OpenCode sessions
+using [the team settings](.herdr/workspace.json). Reapplying preserves model
+changes. The [reviewed session history](docs/history.md) travels with Git.
+Raw chats, login credentials and outstanding approvals stay on each machine.
+Local provider access, global settings, plugins and toolchains can differ.
+
+Preview an app with `python3 scripts/new-app.py my-app`. Repeat with
+`--apply` to create `applications/my-app/`. This creates a project layout;
+choose the framework and register checks separately.
+
+See [Desktop recovery](.herdr/README.md), [engineering](docs/engineering.md)
+and [model routing and privacy](docs/model-routing.md).

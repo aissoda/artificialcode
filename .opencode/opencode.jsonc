@@ -1,0 +1,97 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openai/gpt-6-luna",
+  "default_agent": "build",
+  "permissions": [
+    {"action":"shell","resource":"*","effect":"ask"},
+    {"action":"shell","resource":"git status","effect":"allow"},
+    {"action":"shell","resource":"python3 scripts/verify.py","effect":"allow"},
+    {"action":"shell","resource":"python3 scripts/verify.py waktu","effect":"allow"},
+    {"action":"edit","resource":"*","effect":"ask"},
+    {"action":"read","resource":"*.env*","effect":"deny"},
+    {"action":"read","resource":"*.jks","effect":"deny"},
+    {"action":"read","resource":"*.keystore","effect":"deny"},
+    {"action":"read","resource":"*.pem","effect":"deny"},
+    {"action":"external_directory","resource":"*","effect":"ask"},
+    {"action":"subagent","resource":"*","effect":"ask"},
+    {"action":"subagent","resource":"architect","effect":"allow"},
+    {"action":"subagent","resource":"reviewer","effect":"allow"},
+    {"action":"subagent","resource":"expert","effect":"ask"}
+  ],
+  "agents": {
+    "lead": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"},
+      {"action":"question","resource":"*","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py status","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py wait","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py pause","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py resume","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py close","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py send *","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py check","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py approve *","effect":"ask"}
+    ]},
+    "developer": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"}
+    ]},
+    "qa": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"}
+    ]},
+    "researcher": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"webfetch","resource":"https://*","effect":"allow"},
+      {"action":"websearch","resource":"*","effect":"allow"}
+    ]},
+    "architect": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"}
+    ]},
+    "reviewer": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"}
+    ]},
+    "expert": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"}
+    ]}
+  }
+}

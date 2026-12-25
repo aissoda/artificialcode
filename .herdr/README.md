@@ -1,0 +1,64 @@
+# Herdr Desktop
+
+Launch Desktop (`open -a Herdr` on macOS). Run `python3 .herdr/bootstrap.py`
+from the repository root. Review missing tabs, then add them with `--apply`.
+The CLI looks on PATH, then in `~/.local/bin` and `~/.opencode/bin`.
+
+Bootstrap preserves all existing tabs and never sends commands to a running
+terminal. It checks names and the space folder. Inspect existing tabs with
+`hc ls --table` if you changed directories or stopped a process. Restart
+the matching role with `opencode --session ID` using the ID in the local
+`.workspace/sessions/team.json`. Resolve name, machine or folder conflicts
+in Desktop. For an old four-tab setup, save work and close the old Develop
+tab before applying. Do not copy `.workspace` between clones. After an
+interrupted run, preview again. Only one space named Artificialcode per host.
+
+Closing a window may leave terminals running. Closing a space can terminate
+them. After reopening, check the sidebar and running terminals before restoring
+missing tabs. No login item or global startup hook is required.
+If the window does not answer after reopening, quit and relaunch Herdr
+Desktop, leaving Core running. Run the preview before making any changes.
+
+## Approval and recovery
+
+Architect is the `lead` profile. Use its registered session. The controller
+addresses sessions by ID even when the visible tab changes. Use `/sessions`
+to reselect the matching Artificialcode role. New chats are not registered.
+Never give persistent permission to `approve`. It creates missing scaffolding,
+grants Developer edits for one app, and authorizes that app's tests on the host.
+Only approve trusted projects: tests can run arbitrary code with your account's
+access. These controls are not an OS sandbox. Built-in runners are Python
+unittest (`app/tests`), Node (`node --test` from `app/`) and Waktu Gradle.
+QA analyzes evidence; Architect runs checks via the controller.
+
+From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
+or `close` with the same prefix. Pause prevents new dispatches, and close
+revokes Developer access after work stops. A timeout or unconfirmed result
+requires checking the worker tab before retrying with a fresh task ID.
+The `wait` endpoint is experimental in OpenCode V2. Avoid unattended retries.
+
+## Share session history
+
+`docs/history.md` is the shared record. Architect reads it on first use.
+Append reviewed decisions, completed work, evidence and unresolved questions;
+keep application-specific notes in `applications/NAME/app/docs/handoff.md`.
+To preview recent user and final assistant messages locally:
+
+```sh
+python3 .herdr/history.py Architect --limit 40
+```
+
+The limit counts service messages, including skipped tools. Review the
+preview manually before copying selected turns into history and committing.
+It omits attachments and tool records. Text can still contain sensitive
+data. Never publish private source, personal information or credentials.
+History never replays commands, restores grants or resumes jobs automatically.
+
+For a private transfer between trusted machines, first create
+the ignored `.workspace` folder via setup. Use `opencode session export ID
+> .workspace/private-session.json`, transfer the file securely, then run
+`opencode session import .workspace/private-session.json --directory "$PWD"`
+on the receiving machine. Inspect imported conversations separately. Keep
+the newly bootstrapped team IDs for delegation. Never commit raw exports.
+`opencode session export --sanitize ID` is available for redacted diagnostic
+exports. Inspect even redacted files before sharing them.

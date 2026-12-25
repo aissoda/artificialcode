@@ -3,3 +3,12 @@
 *.keystore
 .env
 .env.local
+/.workspace/
+*.pem
+.env.*
+!.env.example
+local.properties
+__pycache__/
+/.opencode/node_modules/
+/.opencode/package.json
+/.opencode/bun.lock*

@@ -1,0 +1,7 @@
+{
+  "Architect": {"agent":"lead", "model":"openai/gpt-6.2-sol#high"},
+  "Developer": {"agent":"developer", "model":"openai/gpt-6-luna#medium"},
+  "Researcher": {"agent":"researcher", "model":"opencode/deepseek-v4.1-flash-free#low"},
+  "Reviewer": {"agent":"reviewer", "model":"openai/gpt-6.2-sol#high"},
+  "QA": {"agent":"qa", "model":"openai/gpt-6-luna#medium"}
+}
