@@ -51,7 +51,7 @@ def reconcile(apply):
     if not apply:
         print("Preview only. Use --apply to create." if todo else "All eight tabs present")
         return
-    sessions = provision()
+    sessions = provision(set(ROLES).difference(todo))
     for name in todo:
         command = (["tab.new", "--space", space["id"], "--name", name] if space else
                    ["space.new", "--name", NAME, "--tab", name])

@@ -81,7 +81,33 @@ class Team(unittest.TestCase):
         self.state["tasks"]["D1"] = task
         with patch.object(self.team, "api", return_value=[]):
             self.team.refresh(self.state, {})
-        self.assertNotEqual(task["status"], "done")
+        self.assertIn("Developer", self.team.running(self.state))
+
+    def test_existing_tab_requires_registry(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder, \
+                patch.object(self.team, "STATE", Path(folder)/"team.json"), \
+                patch.object(self.team, "api", side_effect=AssertionError):
+            with self.assertRaises(ValueError):
+                self.team.provision({"Architect"})
+
+    def test_lost_approval_response(self):
+        import json
+        t = self.team
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder, \
+                patch.object(t, "STATE", Path(folder)/"team.json"), \
+                patch.object(t, "validate", return_value={"id":"ses_Developer"}), \
+                patch.object(t, "api", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                t.approve(self.state, argparse.Namespace(app="waktu", runner="waktu"), {})
+            restored = json.loads(t.STATE.read_text())
+            self.assertEqual(restored["pending"], "waktu")
+            with self.assertRaises(ValueError):
+                t.gate(restored, "Researcher")
+
+    def test_active_developer_blocks_checks(self):
+        self.state.update(app="demo", runner="python")
+        with self.assertRaises(ValueError):
+            self.team.check(self.state, {"ses_Developer"})
 
     def test_evidence(self):
         task = dict(role="QA", status="running", message="msg_1")
@@ -93,6 +119,11 @@ class Team(unittest.TestCase):
             self.team.refresh(self.state, {})
         self.assertEqual(task["status"], "done")
         self.assertIn("Checks passed", task["report"])
+        task["status"] = "running"
+        messages[0]["content"][0]["text"] = "DONE Q1"
+        with patch.object(self.team, "api", return_value=messages):
+            self.team.refresh(self.state, {})
+        self.assertEqual(task["status"], "blocked")
 
     def test_scoped_permissions(self):
         rules = self.team.grants("demo", "Developer")
@@ -135,7 +166,9 @@ class Team(unittest.TestCase):
     def test_no_stale_results_after_close(self):
         t = self.team
         self.state.update(app="demo", runner="python", verification={"exit":0})
+        self.state["tasks"]["Q1"] = dict(status="done", role="QA")
         with patch.object(t, "validate", return_value={"id":"ses_Developer"}), \
                 patch.object(t, "api"), patch.object(t, "save"):
             t.close(self.state, {})
         self.assertNotIn("verification", self.state)
+        self.assertEqual(self.state["tasks"], {})

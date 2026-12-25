@@ -64,9 +64,13 @@ def validate(state, role):
     return session
 
 
-def provision():
+def provision(existing=()):
     with locked() as state:
         sessions = state["sessions"]
+        if set(existing).difference(sessions):
+            raise ValueError("Unregistered role tabs: save work and close stale role tabs before setup")
+        if state.get("pending"):
+            raise ValueError("Interrupted permission change; run orchestrator.py close")
         for role, config in ROLES.items():
             if role not in sessions:
                 provider, ref = config["model"].split("/")
@@ -77,6 +81,10 @@ def provision():
                 sessions[role] = api("post", "session", body)["id"]
                 save(state)
             info = validate(state, role)
+            if role == "Developer":
+                expected = grants(state["app"], role) if state.get("app") else []
+                if info["permissions"] != expected:
+                    raise ValueError("Developer permission mismatch; run orchestrator.py close")
             print(role, info["model"])
         return sessions
 
@@ -98,12 +106,13 @@ def grants(name, role):
 
 
 def running(state):
-    return [t["role"] for t in state["tasks"].values() if t["status"] == "running"]
+    return [t["role"] for t in state["tasks"].values()
+            if t["status"] in ("running", "unconfirmed")]
 
 
 def gate(state, role):
     active = running(state)
-    if state["paused"] or role in active or len(active) >= 2:
+    if state.get("pending") or state["paused"] or role in active or len(active) >= 2:
         raise ValueError("Paused or worker capacity reached")
     if role != "Researcher" and not state.get("app"):
         raise ValueError("Design approval required")
@@ -115,16 +124,17 @@ def gate(state, role):
 def refresh(state, active):
     for key, task in state["tasks"].items():
         sid = state["sessions"][task["role"]]
-        if task["status"] != "running" or sid in active:
+        if task["status"] not in ("running", "unconfirmed") or sid in active:
             continue
         page = api("get", f"session/{sid}/message?order=desc&limit=100")
         last = next((m for m in page if m["type"] == "assistant"), None)
         user = next((m for m in page if m["type"] == "user"), None)
         if not user or user["id"] != task["message"] or not last or page.index(last) > page.index(user):
-            task.update(status="blocked", report="Unconfirmed delivery or no reply; inspect tab")
+            task.update(status="unconfirmed", report="Unconfirmed delivery or no reply; inspect tab")
             continue
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
-        done = last.get("finish") == "stop" and text.splitlines()[:1] == ["DONE " + key]
+        header, _, evidence = text.partition("\n")
+        done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
         task.update(status="done" if done else "blocked", report=text[:1200])
 
 
@@ -135,6 +145,8 @@ def dispatch(state, args, active):
     gate(state, role)
     session = validate(state, role)
     sid = session["id"]
+    if role != "Researcher" and state["sessions"]["Developer"] in active:
+        raise ValueError("Developer is busy")
     if sid in active:
         raise ValueError("Worker busy or awaiting permission")
     if role == "Researcher" and (session["model"]["providerID"] != "opencode"
@@ -164,7 +176,7 @@ def wait():
 
 def approve(state, args, active):
     path = scope(args.app)
-    if running(state) or state.get("app") or state["paused"]:
+    if running(state) or state.get("app") or state.get("pending") or state["paused"]:
         raise ValueError("Finish and close the previous scope first")
     if (args.app == "waktu") != (args.runner == "waktu"):
         raise ValueError("Use the native Waktu runner only for waktu")
@@ -178,23 +190,33 @@ def approve(state, args, active):
                        cwd=ROOT, check=True)
     if not (path / "app").is_dir():
         raise ValueError("Missing app directory")
+    state["pending"] = args.app
+    save(state)
     api("patch", "session/" + sid, {"permissions": grants(args.app, "Developer")})
+    state.pop("pending")
     state.update(app=args.app, runner=args.runner)
     save(state)
 
 
 def close(state, active):
     sid = validate(state, "Developer")["id"]
-    if running(state) or sid in active:
+    if any(t["status"] == "running" for t in state["tasks"].values()) or any(
+            worker in active for role, worker in state["sessions"].items() if role != "Architect"):
         raise ValueError("Workers still running")
+    if "unconfirmed" in (t["status"] for t in state["tasks"].values()) and os.getenv("OPENCODE_SESSION_ID"):
+        raise ValueError("Inspect unconfirmed work and close from Verify once all workers have stopped")
+    state["pending"] = state.get("app") or state.get("pending") or "close"
+    save(state)
     api("patch", "session/" + sid, {"permissions": []})
-    for key in ("app", "runner", "verification"):
+    state["tasks"].clear()
+    for key in ("app", "runner", "verification", "pending"):
         state.pop(key, None)
     save(state)
 
 
-def check(state):
-    if not state.get("app") or state["paused"] or "Developer" in running(state):
+def check(state, active=()):
+    if (not state.get("app") or state.get("pending") or state["paused"]
+            or "Developer" in running(state) or state["sessions"]["Developer"] in active):
         raise ValueError("Need an approved, stable application")
     path = scope(state["app"]) / "app"
     if path.resolve() != path:
@@ -247,7 +269,7 @@ def main():
         if args.action == "approve":
             approve(state, args, active)
         elif args.action == "check":
-            return check(state)
+            return check(state, active)
         elif args.action == "close":
             close(state, active)
         elif args.action in ("pause", "resume"):
@@ -256,7 +278,7 @@ def main():
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks")}
         recent = list(state["tasks"])[-4:]
         summary["tasks"] = {k: {f: x for f, x in v.items() if f != "message"}
-                            for k, v in state["tasks"].items() if k in recent or v["status"] == "running"}
+                             for k, v in state["tasks"].items() if k in recent or v["status"] in ("running", "unconfirmed")}
         print(json.dumps(summary, indent=2))
 
 

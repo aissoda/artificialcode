@@ -34,7 +34,14 @@ QA analyzes evidence; Architect runs checks via the controller.
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
 revokes Developer access after work stops. A timeout or unconfirmed result
-requires checking the worker tab before retrying with a fresh task ID.
+requires checking the worker tab. Use `status` after delivery. If unresolved,
+stop pending work and run `python3 .herdr/orchestrator.py close` from Verify
+once workers are idle. Also use `close` after interrupted permission changes:
+access may remain active until revocation succeeds. Closing clears local task
+reports; preserve reviewed decisions in the handoff first. If the local
+registry is lost, revoke any old Developer grant in OpenCode before retiring
+the old sessions and closing stale role tabs. Setup checks role names and
+registry entries; it cannot detect a manual session switch inside a tab.
 The `wait` endpoint is experimental in OpenCode V2. Avoid unattended retries.
 
 ## Share session history
