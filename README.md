@@ -1,8 +1,13 @@
 # Artificialcode
 
+New here? Read the [user guide](USER-README.md) for the full walkthrough from
+setup through a reviewed, release-ready app.
+
 Open Herdr Desktop and select **Artificialcode → Architect**. Describe the
 app there. Approve the design and allow the scoped `approve` command once.
-Architect assigns work to Developer, Researcher, Reviewer and QA. Verify,
+Architect runs the approved milestones in order. Failed checks go back to
+Developer; passing checks go to QA and Reviewer. Researcher handles public
+questions. Verify,
 Git and Runtime are utility shells. `/project`, `/status`, `/pause`,
 `/resume`, `/delegate`, `/review` and `/handoff` are available in Architect.
 

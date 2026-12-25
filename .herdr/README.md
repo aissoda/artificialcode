@@ -31,6 +31,24 @@ access. These controls are not an OS sandbox. Built-in runners are Python
 unittest (`app/tests`), Node (`node --test` from `app/`) and Waktu Gradle.
 QA analyzes evidence; Architect runs checks via the controller.
 
+For automatic progression, include the approved criteria as ordered arguments:
+
+```sh
+python3 .herdr/orchestrator.py approve my-app python 'Persist entries across restart' 'Total entries by month'
+python3 .herdr/orchestrator.py run
+```
+
+`run` handles dispatch, waits and checks. Only Developer sees failed tests.
+Green checks trigger parallel QA and Reviewer tasks. Both must return `DONE ID`
+then `PASS: evidence`. `BLOCKED ID` then `FIX: defect` requests a repair;
+`STOP: reason` or malformed reports require intervention. Five repairs per
+milestone, with a `Strategy:` explanation on repair three. Success and terminal
+blockers revoke access. Errors contacting workers or running tools can leave
+access active: inspect `status` and the tabs before continuing or closing.
+Use `resume` then `run` after a pause. Do not edit files during a roadmap;
+the controller tracks assignments, not external file changes. Without milestone
+arguments `approve` enables manual `send`, `wait` and `check` instead.
+
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
 revokes Developer access after work stops. A timeout or unconfirmed result

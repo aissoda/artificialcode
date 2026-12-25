@@ -31,6 +31,7 @@
       {"action":"question","resource":"*","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py status","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py wait","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py run","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py pause","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py resume","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py close","effect":"allow"},

@@ -121,6 +121,8 @@ def gate(state, role):
     if role != "Researcher" and ("Developer" in active or
             (role == "Developer" and any(r != "Researcher" for r in active))):
         raise ValueError("Finish the active development or inspection task first")
+    if role in ("QA", "Reviewer") and state.get("verification", {}).get("exit") != 0:
+        raise ValueError("Inspect only after the current check passes")
 
 
 def refresh(state, active):
@@ -137,7 +139,8 @@ def refresh(state, active):
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
-        task.update(status="done" if done else "blocked", report=text[:1200])
+        task.update(status="done" if done else "blocked", report=text[:1200],
+                    stopped=last.get("finish") == "stop")
 
 
 def dispatch(state, args, active):
@@ -156,15 +159,16 @@ def dispatch(state, args, active):
         raise ValueError("Choose a free OpenCode research model before sending")
     target = "Public research only" if role == "Researcher" else "Scope: applications/" + state["app"]
     text = (f"{target}. Task {key}. {args.brief}\n"
-            f"First line of final reply must be exactly DONE {key} or BLOCKED {key}. "
-            "Then give evidence, checks, issues in under 150 words. No delegation.")
+            f"First line: DONE {key} or BLOCKED {key}. "
+            "Then evidence in <90 words. No delegation.")
     mid = "msg_" + uuid.uuid4().hex
     state["tasks"][key] = dict(role=role, message=mid, status="running")
     if role == "Developer":
         state.pop("verification", None)
     save(state)  # Reserve before sending, even if the server response is lost.
     api("post", f"session/{sid}/prompt", dict(id=mid, text=text))
-    print("Queued", key, "for", role, "— now run wait")
+    if "roadmap" not in state:
+        print("Queued", key, "for", role, "— now run wait")
 
 
 def wait():
@@ -173,11 +177,17 @@ def wait():
         pending = [state["sessions"][role] for role in running(state)]
     for sid in pending:
         subprocess.run([binary("opencode"), "api", "post",
-                        f"/api/experimental/session/{sid}/wait"], check=True, timeout=600)
+                        f"/api/experimental/session/{sid}/wait"], check=True, timeout=600,
+                       stdout=subprocess.DEVNULL)
 
 
 def approve(state, args, active):
     path = scope(args.app)
+    milestones = getattr(args, "milestones", [])
+    if any(not m.strip() or len(m) > 400 for m in milestones):
+        raise ValueError("Give each approved milestone 1–400 characters")
+    if milestones and any(re.fullmatch(r"M\d+-[DQV]\d+", k) for k in state["tasks"]):
+        raise ValueError("Close previous tasks before reusing roadmap IDs")
     if running(state) or state.get("app") or state.get("pending") or state["paused"]:
         raise ValueError("Finish and close the previous scope first")
     if (args.app == "waktu") != (args.runner == "waktu"):
@@ -197,6 +207,8 @@ def approve(state, args, active):
     api("patch", "session/" + sid, {"permissions": grants(args.app, "Developer")})
     state.pop("pending")
     state.update(app=args.app, runner=args.runner)
+    if milestones:
+        state["roadmap"] = dict(items=milestones, index=0, repairs=0)
     save(state)
 
 
@@ -211,7 +223,7 @@ def close(state, active):
     save(state)
     api("patch", "session/" + sid, {"permissions": []})
     state["tasks"].clear()
-    for key in ("app", "runner", "verification", "pending"):
+    for key in ("app", "runner", "verification", "pending", "roadmap"):
         state.pop(key, None)
     save(state)
 
@@ -236,36 +248,157 @@ def check(state, active=()):
         code = code or 1
     if state["runner"] == "python" and not re.search(r"Ran [1-9]\d* tests?", output):
         code = code or 1
-    state["verification"] = {"command": cmd, "exit": code}
+    lines = output.strip().splitlines()
+    if code:
+        start = next((i for i, line in enumerate(lines) if re.search(
+            r"FAIL|ERROR|not ok|✖|AssertionError|Error:", line)), max(0, len(lines)-8))
+        detail = "\n".join(lines[start:start+12])[:440] or "No test output"
+    else:
+        detail = " ".join(line.strip() for line in lines if re.search(
+            r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
+    state["verification"] = {"command": cmd, "exit": code, "detail": detail}
     save(state)
-    print("\n".join(output.splitlines()[-40:]))
-    print("Verification exit:", code)
+    if "roadmap" not in state:
+        print("\n".join(lines[-40:]))
+        print("Verification exit:", code)
     return code
+
+
+class RoadmapBlocked(ValueError):
+    """Terminal outcome with no outstanding workers."""
+
+
+def verdict(key, task):
+    """Only explicit, completed inspection reports can advance or request repairs."""
+    header, _, evidence = task["report"].partition("\n")
+    evidence = evidence.strip()
+    if task.get("stopped") and not re.search(r"\n\s*(?:PASS|FIX|STOP):", evidence):
+        if task["status"] == "done" and re.match(r"PASS:\s*\S", evidence):
+            return ""
+        if header == "BLOCKED " + key and re.match(r"FIX:\s*\S", evidence):
+            return evidence[:210]
+    raise RoadmapBlocked(f"Inspect {key}: {task['report'][:350]}")
+
+
+def step(state, active):
+    """Perform one recoverable action under lock; never wait with the lock held."""
+    plan = state.get("roadmap")
+    if not plan or state.get("pending"):
+        raise ValueError("Need an approved roadmap and settled permissions")
+    if state["paused"]:
+        print("Paused; resume then run to continue")
+        return "stop"
+    tasks = state["tasks"]
+    if any(t["status"] == "unconfirmed" for t in tasks.values()):
+        raise ValueError("Unconfirmed task; inspect worker tabs before continuing")
+    if running(state):
+        return "wait"
+    if any(sid in active for role, sid in state["sessions"].items() if role != "Architect"):
+        raise ValueError("Unexpected active worker; inspect tabs")
+    index, attempt = plan["index"], plan["repairs"]
+    milestone = f"M{index+1}"
+    criteria = plan["items"][index]
+    dev = f"{milestone}-D{attempt}"
+
+    def send(role, key, brief):
+        dispatch(state, argparse.Namespace(role=role, key=key, brief=brief), active)
+
+    if dev not in tasks:
+        send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.")
+        return "wait"
+    result = tasks[dev]
+    if result["status"] != "done":
+        raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
+    if attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
+        raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
+    if "verification" not in state:
+        check(state, active)
+        return "continue"
+    verified = state["verification"]
+    if verified["exit"]:
+        findings = f"Check exit {verified['exit']}: {verified['detail']}"
+    else:
+        readers = [("QA", f"{milestone}-Q{attempt}"), ("Reviewer", f"{milestone}-V{attempt}")]
+        missing = [(role, key) for role, key in readers if key not in tasks]
+        if missing:
+            changes = result["report"].partition("\n")[2][:160]
+            for role, key in missing:
+                send(role, key, f"{criteria}. {state['runner']} exit 0: {verified['detail']}. "
+                     f"Developer: {changes}\n"
+                     "Line 2: PASS: evidence, FIX: safe defect, or STOP: human decision. "
+                     "Use BLOCKED for FIX or STOP.")
+            return "wait"
+        findings = "\n".join(filter(None, (verdict(k, tasks[k]) for _, k in readers)))
+        if not findings:
+            print(f"{milestone} passed ({attempt} repairs): {verified['detail']}")
+            for role, key in readers:
+                print(role, tasks[key]["report"].split("\n", 1)[1][:350])
+            if index + 1 == len(plan["items"]):
+                close(state, active)
+                print("Approved roadmap complete; Developer access revoked")
+                return "stop"
+            plan.update(index=index+1, repairs=0)
+            state.pop("verification")
+            save(state)
+            return "continue"
+    if attempt >= 5:
+        raise RoadmapBlocked(f"{milestone} repairs exhausted: {findings}")
+    plan["repairs"] += 1
+    strategy = ("Reassess root cause, change approach; start evidence with Strategy: and explain."
+                if attempt == 2 else "")
+    send("Developer", f"{milestone}-D{attempt+1}",
+         f"Repair {dev}; keep criteria, update handoff. {strategy}\nEvidence only:\n{findings}")
+    return "wait"
+
+
+def current(state):
+    if set(state["sessions"]) != set(ROLES):
+        raise ValueError("Run bootstrap --apply first")
+    if os.getenv("OPENCODE_SESSION_ID") not in (None, state["sessions"]["Architect"]):
+        raise ValueError("Use the registered Architect session or a local shell")
+    active = api("get", "session/active")
+    refresh(state, active)
+    save(state)
+    return active
+
+
+def run():
+    while True:
+        with locked() as state:
+            active = current(state)
+            try:
+                action = step(state, active)
+            except RoadmapBlocked:
+                close(state, active)
+                raise
+        if action == "stop":
+            return
+        if action == "wait":
+            wait()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("status", "pause", "resume", "close", "check", "wait"):
+    for name in ("status", "pause", "resume", "close", "check", "wait", "run"):
         sub.add_parser(name)
     approval = sub.add_parser("approve")
     approval.add_argument("app")
     approval.add_argument("runner", choices=["python", "node", "waktu"])
+    approval.add_argument("milestones", nargs="*")
     job = sub.add_parser("send")
     job.add_argument("role", choices=list(ROLES)[1:])
     job.add_argument("key")
     job.add_argument("brief")
     args = parser.parse_args()
+    if args.action == "run":
+        return run()
     if args.action == "wait":
         wait()
     with locked() as state:
-        if set(state["sessions"]) != set(ROLES):
-            raise ValueError("Run bootstrap --apply first")
-        if os.getenv("OPENCODE_SESSION_ID") not in (None, state["sessions"]["Architect"]):
-            raise ValueError("Use the registered Architect session or a local shell")
-        active = api("get", "session/active")
-        refresh(state, active)
-        save(state)
+        active = current(state)
+        if "roadmap" in state and args.action in ("send", "check"):
+            raise ValueError("Use run for the approved roadmap")
         if args.action == "send":
             return dispatch(state, args, active)
         if args.action == "approve":
@@ -278,6 +411,13 @@ def main():
             state["paused"] = args.action == "pause"
         save(state)
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks")}
+        if "roadmap" in state:
+            plan = state["roadmap"]
+            summary["roadmap"] = dict(milestone=plan["index"]+1, total=len(plan["items"]),
+                                      repairs=plan["repairs"])
+            summary["tasks"] = {k: v["status"] for k, v in list(state["tasks"].items())[-3:]}
+            print(json.dumps(summary))
+            return
         recent = list(state["tasks"])[-4:]
         summary["tasks"] = {k: {f: x for f, x in v.items() if f != "message"}
                              for k, v in state["tasks"].items() if k in recent or v["status"] in ("running", "unconfirmed")}
