@@ -99,7 +99,9 @@ def scope(name):
 def grants(name, role):
     rules = []
     if role == "Developer":
-        rules.append(dict(action="edit", resource=str(scope(name)) + "/*", effect="allow"))
+        # OpenCode matches internal edits relative to the validated session root.
+        project = scope(name).relative_to(ROOT).as_posix()
+        rules.append(dict(action="edit", resource=project + "/*", effect="allow"))
         for pattern in ("*.env*", "*.keystore", "*.jks", "*.pem", "*/.opencode/*", "*/opencode.json*"):
             rules.append(dict(action="edit", resource=pattern, effect="deny"))
     return rules

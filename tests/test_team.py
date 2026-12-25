@@ -1,4 +1,5 @@
 import argparse
+from fnmatch import fnmatchcase
 import tempfile
 import sys
 import unittest
@@ -126,9 +127,22 @@ class Team(unittest.TestCase):
         self.assertEqual(task["status"], "blocked")
 
     def test_scoped_permissions(self):
-        rules = self.team.grants("demo", "Developer")
-        edits = [r["resource"] for r in rules if r["action"] == "edit" and r["effect"] == "allow"]
-        self.assertEqual(edits, [str(ROOT / "applications/demo") + "/*"])
+        rules = self.team.grants("design-studio", "Developer")
+
+        # OpenCode checks internal edits relative to the session directory.
+        def effect(path):
+            return next((r["effect"] for r in reversed(rules)
+                         if r["action"] == "edit" and fnmatchcase(path, r["resource"])), "deny")
+
+        self.assertEqual(effect("applications/design-studio/app/tests/model.test.js"), "allow")
+        for path in ("applications/design-studio-copy/app/tests/model.test.js",
+                     "applications/waktu/app/README.md", ".herdr/orchestrator.py",
+                     "applications/design-studio/app/.env.local",
+                     "applications/design-studio/app/signing.jks",
+                     "applications/design-studio/.opencode/agents/lead.md",
+                     "applications/design-studio/opencode.jsonc"):
+            with self.subTest(path=path):
+                self.assertEqual(effect(path), "deny")
         self.assertFalse(any(r["action"] == "edit" for r in self.team.grants("demo", "QA")))
 
     @patch("builtins.print")
