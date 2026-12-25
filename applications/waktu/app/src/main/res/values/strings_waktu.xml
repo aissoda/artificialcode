@@ -124,7 +124,8 @@
 
     <string name="settings_title">Settings</string>
     <string name="home_greeting">Assalamualaikum,</string>
-    <string name="quran_search">Search chapters</string>
+    <string name="quran_search">Search Surah</string>
+    <string name="knowledge_page_position">Knowledge page %1$d of %2$d</string>
     <string name="settings_subtitle">Language, theme, azan audio and permissions</string>
     <string name="settings_back">Back</string>
     <string name="settings_alarm_title">Azan reminders</string>

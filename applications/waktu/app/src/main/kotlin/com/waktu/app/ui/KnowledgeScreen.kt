@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -57,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,9 +74,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +89,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.waktu.app.R
 import com.waktu.app.data.knowledge.KnowledgeCollection
 import com.waktu.app.data.knowledge.KnowledgeDocument
@@ -167,9 +174,17 @@ fun KnowledgeScreen(
         if (drawerOpen) drawerOpen = false else viewModel.back()
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding)) {
+    Column(modifier = Modifier.fillMaxSize()) {
         KnowledgeHeader(
             state = state,
+            query = state.query,
+            onQueryChange = { query ->
+                if (state.pane != KnowledgePane.SEARCH) {
+                    viewModel.openPane(KnowledgePane.SEARCH)
+                }
+                viewModel.setQuery(query)
+            },
+            onClearQuery = viewModel::clearSearch,
             onBack = viewModel::back,
             onToggleSearch = {
                 if (state.pane == KnowledgePane.SEARCH) {
@@ -181,14 +196,9 @@ fun KnowledgeScreen(
             onToggleLayout = viewModel::toggleLayout,
             onOpenDrawer = { drawerOpen = true },
         )
-        if (state.pane == KnowledgePane.SEARCH) {
-            SearchField(
-                query = state.query,
-                onQueryChange = viewModel::setQuery,
-                onClear = viewModel::clearSearch,
-            )
+        if (state.pane != KnowledgePane.LANDING) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
         when {
             !state.loaded -> LoadingNotice(Modifier.weight(1f))
@@ -199,10 +209,12 @@ fun KnowledgeScreen(
             state.readerDocumentId != null -> ReaderPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onDelete = viewModel::deleteDocument,
             )
             state.pane == KnowledgePane.LANDING -> LandingContent(
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 listLayout = state.listLayout,
                 paneOrder = state.paneOrder,
                 onOpenPane = viewModel::openPane,
@@ -216,12 +228,14 @@ fun KnowledgeScreen(
             state.pane == KnowledgePane.RECENTS -> RecentsPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onOpen = viewModel::openDocument,
                 onDelete = viewModel::deleteDocument,
             )
             state.pane == KnowledgePane.BROWSE -> BrowsePane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onImport = { launchImport() },
                 onSelectFilter = viewModel::selectCollection,
                 onCreateCollection = viewModel::createCollection,
@@ -233,12 +247,14 @@ fun KnowledgeScreen(
             state.pane == KnowledgePane.LEARNINGS -> LearningsPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onAdd = viewModel::addLearning,
                 onDelete = viewModel::deleteLearning,
             )
             state.pane == KnowledgePane.NOTES -> NotesPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onSave = viewModel::saveNote,
                 onDelete = viewModel::deleteNote,
                 onSetFilter = viewModel::setNoteFilter,
@@ -247,6 +263,7 @@ fun KnowledgeScreen(
             state.pane == KnowledgePane.BAITULHIKMAH -> ShelfPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 titleRes = R.string.knowledge_pane_baitulhikmah,
                 descRes = R.string.knowledge_pane_baitulhikmah_desc,
                 shelfName = stringResource(R.string.knowledge_pane_baitulhikmah),
@@ -257,6 +274,7 @@ fun KnowledgeScreen(
             state.pane == KnowledgePane.MUKTAYAT -> ShelfPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 titleRes = R.string.knowledge_pane_muktayat,
                 descRes = R.string.knowledge_pane_muktayat_desc,
                 shelfName = stringResource(R.string.knowledge_pane_muktayat),
@@ -267,6 +285,7 @@ fun KnowledgeScreen(
             else -> SearchPane(
                 state = state,
                 modifier = Modifier.weight(1f),
+                bottomPadding = bottomPadding,
                 onOpenDocument = viewModel::openDocument,
                 onOpenDestination = { target, targetId, query ->
                     when (target) {
@@ -299,35 +318,50 @@ fun KnowledgeScreen(
 @Composable
 private fun KnowledgeHeader(
     state: KnowledgeUiState,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
     onBack: () -> Unit,
     onToggleSearch: () -> Unit,
     onToggleLayout: () -> Unit,
     onOpenDrawer: () -> Unit,
 ) {
+    val landing = state.pane == KnowledgePane.LANDING && state.readerDocumentId == null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, enabled = state.pane != KnowledgePane.LANDING || state.readerDocumentId != null) {
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron_left),
-                contentDescription = stringResource(R.string.knowledge_back),
+        if (!landing) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_left),
+                    contentDescription = stringResource(R.string.knowledge_back),
+                )
+            }
+            Text(
+                text = stringResource(R.string.knowledge_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
-        Text(
-            text = stringResource(R.string.knowledge_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onToggleSearch) {
-            Icon(
-                painter = painterResource(R.drawable.ic_search),
-                contentDescription = stringResource(R.string.knowledge_search),
+        if (landing || state.pane == KnowledgePane.SEARCH) {
+            SearchField(
+                query = query,
+                onQueryChange = onQueryChange,
+                onClear = onClearQuery,
+                modifier = Modifier.weight(1f),
             )
+        } else {
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onToggleSearch) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_search),
+                    contentDescription = stringResource(R.string.knowledge_search),
+                )
+            }
         }
         IconButton(onClick = onOpenDrawer) {
             Icon(
@@ -415,13 +449,14 @@ private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         singleLine = true,
         placeholder = { Text(stringResource(R.string.knowledge_search_hint)) },
         trailingIcon = {
@@ -437,6 +472,7 @@ private fun SearchField(
 @Composable
 private fun LandingContent(
     modifier: Modifier,
+    bottomPadding: Dp,
     listLayout: Boolean,
     paneOrder: List<KnowledgePane>,
     onOpenPane: (KnowledgePane) -> Unit,
@@ -447,109 +483,247 @@ private fun LandingContent(
     onSetNoteFilter: (KnowledgeNoteFilter) -> Unit,
     onSetNoteCompleted: (String, Boolean) -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
-    var draggedX by remember { mutableFloatStateOf(0f) }
-    var draggedY by remember { mutableFloatStateOf(0f) }
-    val haptics = LocalHapticFeedback.current
     val order = paneOrder.mapNotNull { pane -> PANES.firstOrNull { it.pane == pane } }
+    val pages = order.chunked(4)
+    val pagerState = rememberLazyListState()
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = pagerState)
+    val gridStates = pages.map { rememberLazyGridState() }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragTarget by remember { mutableStateOf<Int?>(null) }
+    var dragPage by remember { mutableStateOf(0) }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(if (listLayout) 1 else 2),
+    LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = bottomPadding + 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.knowledge_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.knowledge_import_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.knowledge_reorder_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        itemsIndexed(order, key = { _, spec -> spec.pane.name }) { index, spec ->
-            val isDragging = draggingIndex == index
-            PaneCard(
-                spec = spec,
-                listLayout = listLayout,
+        item(key = "knowledge-pages") {
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (listLayout) {
-                            Modifier.height(88.dp)
-                        } else {
-                            Modifier.aspectRatio(1.55f)
-                        },
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerLow,
+                        RoundedCornerShape(20.dp),
                     )
-                    .zIndex(if (isDragging) 1f else 0f)
-                    .graphicsLayer {
-                        if (isDragging) {
-                            translationX = draggedX
-                            translationY = draggedY
-                            scaleX = 1.03f
-                            scaleY = 1.03f
+                    .padding(vertical = 12.dp),
+            ) {
+                val pageWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp)
+                val pageWidthPx = with(LocalDensity.current) { pageWidth.toPx() }
+                val cardHeight = if (listLayout) {
+                    88.dp
+                } else {
+                    ((pageWidth - 10.dp) / 2f).coerceAtLeast(1.dp) / 1.55f
+                }
+                val rowCount = if (listLayout) 4 else 2
+                val gapCount = (rowCount - 1).coerceAtLeast(0)
+                val panelHeight = 24.dp + (cardHeight * rowCount) + (10.dp * gapCount) + 34.dp
+                val currentPage = (pagerState.firstVisibleItemIndex + 1).coerceIn(1, pages.size.coerceAtLeast(1))
+                val pageDescription = stringResource(
+                    R.string.knowledge_page_position,
+                    currentPage,
+                    pages.size.coerceAtLeast(1),
+                )
+                LazyRow(
+                    state = pagerState,
+                    flingBehavior = flingBehavior,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(panelHeight)
+                        .semantics { contentDescription = pageDescription }
+                        .pointerInput(pages.size, pageWidthPx) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { position ->
+                                    val pageIndex = pagerState.firstVisibleItemIndex
+                                        .coerceIn(0, pages.lastIndex.coerceAtLeast(0))
+                                    val cells = if (listLayout) {
+                                        pages[pageIndex].indices.map { index ->
+                                            DragCell(
+                                                index,
+                                                0,
+                                                (index * (88.dp.toPx() + 10.dp.toPx())).toInt(),
+                                                pageWidthPx.toInt(),
+                                                88.dp.toPx().toInt(),
+                                            )
+                                        }
+                                    } else {
+                                        gridStates[pageIndex].layoutInfo.visibleItemsInfo.map {
+                                            DragCell(it.index, it.offset.x, it.offset.y, it.size.width, it.size.height)
+                                        }
+                                    }
+                                    val pageOffset = pagerState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.index == pageIndex }?.offset ?: 0
+                                    val source = dragCellAt(
+                                        cells,
+                                        Offset(position.x - pageOffset, position.y),
+                                    )
+                                    if (source != null && source < pages[pageIndex].size) {
+                                        dragPage = pageIndex
+                                        draggedIndex = pageIndex * 4 + source
+                                        dragTarget = draggedIndex
+                                        dragOffset = Offset.Zero
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                },
+                                onDrag = { change, amount ->
+                                    if (draggedIndex == null) return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    dragOffset += amount
+                                    val nextPage = dragEdgePage(
+                                        x = change.position.x,
+                                        width = pageWidthPx,
+                                        page = pagerState.firstVisibleItemIndex,
+                                        pageCount = pages.size,
+                                    )
+                                    if (nextPage != null && nextPage != dragPage) {
+                                        dragPage = nextPage
+                                        dragOffset = Offset.Zero
+                                        scope.launch { pagerState.animateScrollToItem(nextPage) }
+                                    }
+                                    val activePage = dragPage.coerceIn(0, pages.lastIndex.coerceAtLeast(0))
+                                    val cells = if (listLayout) {
+                                        pages[activePage].indices.map { index ->
+                                            DragCell(
+                                                index,
+                                                0,
+                                                (index * (88.dp.toPx() + 10.dp.toPx())).toInt(),
+                                                pageWidthPx.toInt(),
+                                                88.dp.toPx().toInt(),
+                                            )
+                                        }
+                                    } else {
+                                        gridStates[activePage].layoutInfo.visibleItemsInfo.map {
+                                            DragCell(it.index, it.offset.x, it.offset.y, it.size.width, it.size.height)
+                                        }
+                                    }
+                                    val pageOffset = pagerState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.index == activePage }?.offset ?: 0
+                                    dragCellAt(
+                                        cells,
+                                        Offset(
+                                             (change.position.x - pageOffset).coerceIn(0f, pageWidthPx),
+                                             change.position.y,
+                                         ),
+                                    )?.let { localTarget ->
+                                        if (localTarget < pages[activePage].size) {
+                                            dragTarget = activePage * 4 + localTarget
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    val source = draggedIndex
+                                    val target = dragTarget
+                                    if (source != null && target != null && source != target) {
+                                        onMovePane(source, target)
+                                    }
+                                    draggedIndex = null
+                                    dragTarget = null
+                                    dragOffset = Offset.Zero
+                                },
+                                onDragCancel = {
+                                    draggedIndex = null
+                                    dragTarget = null
+                                    dragOffset = Offset.Zero
+                                },
+                            )
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    pages.forEachIndexed { pageIndex, page ->
+                        item(key = "knowledge-page-$pageIndex") {
+                            if (listLayout) {
+                                Column(
+                                    modifier = Modifier
+                                        .width(pageWidth)
+                                        .height(panelHeight - 34.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    page.forEachIndexed { localIndex, spec ->
+                                        val globalIndex = pageIndex * 4 + localIndex
+                                        PaneCard(
+                                            spec = spec,
+                                            listLayout = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(88.dp)
+                                                .offset {
+                                                    if (draggedIndex == globalIndex) {
+                                                        IntOffset(dragOffset.x.toInt(), dragOffset.y.toInt())
+                                                    } else IntOffset.Zero
+                                                },
+                                            onMoveEarlier = if (globalIndex > 0) {
+                                                { onMovePane(globalIndex, globalIndex - 1) }
+                                            } else null,
+                                            onMoveLater = if (globalIndex < order.lastIndex) {
+                                                { onMovePane(globalIndex, globalIndex + 1) }
+                                            } else null,
+                                            onClick = { onOpenPane(spec.pane) },
+                                        )
+                                    }
+                                }
+                            } else LazyVerticalGrid(
+                                state = gridStates[pageIndex],
+                                columns = GridCells.Fixed(2),
+                                modifier = Modifier
+                                    .width(pageWidth)
+                                    .height(panelHeight - 34.dp),
+                                contentPadding = PaddingValues(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                itemsIndexed(page, key = { _, spec -> spec.pane.name }) { localIndex, spec ->
+                                    val globalIndex = pageIndex * 4 + localIndex
+                                    PaneCard(
+                                        spec = spec,
+                                        listLayout = listLayout,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (listLayout) Modifier.height(88.dp)
+                                                else Modifier.aspectRatio(1.55f),
+                                            )
+                                            .offset {
+                                                if (draggedIndex == globalIndex) {
+                                                    IntOffset(dragOffset.x.toInt(), dragOffset.y.toInt())
+                                                } else {
+                                                    IntOffset.Zero
+                                                }
+                                            },
+                                        onMoveEarlier = if (globalIndex > 0) {
+                                            { onMovePane(globalIndex, globalIndex - 1) }
+                                        } else null,
+                                        onMoveLater = if (globalIndex < order.lastIndex) {
+                                            { onMovePane(globalIndex, globalIndex + 1) }
+                                        } else null,
+                                        onClick = { onOpenPane(spec.pane) },
+                                    )
+                                }
+                            }
                         }
                     }
-                    .pointerInput(order) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                draggingIndex = index
-                                draggedX = 0f
-                                draggedY = 0f
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                draggedX += amount.x
-                                draggedY += amount.y
-                            },
-                            onDragEnd = {
-                                val target = dragTargetIndex(
-                                    items = gridState.layoutInfo.visibleItemsInfo,
-                                    fromPaneIndex = index,
-                                    drag = Offset(draggedX, draggedY),
-                                    paneCount = order.size,
-                                )
-                                draggingIndex = null
-                                draggedX = 0f
-                                draggedY = 0f
-                                if (target != null && target != index) onMovePane(index, target)
-                            },
-                            onDragCancel = {
-                                draggingIndex = null
-                                draggedX = 0f
-                                draggedY = 0f
-                            },
-                        )
-                    },
-                onMoveEarlier = if (index > 0) {
-                    { onMovePane(index, index - 1) }
-                } else {
-                    null
-                },
-                onMoveLater = if (index < order.lastIndex) {
-                    { onMovePane(index, index + 1) }
-                } else {
-                    null
-                },
-                onClick = { onOpenPane(spec.pane) },
-            )
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .semantics { contentDescription = pageDescription },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.rectangle_ellipsis),
+                        contentDescription = pageDescription,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(key = "knowledge-inline-notes") {
             NotesPane(
                 state = notesState,
                 modifier = Modifier
@@ -559,6 +733,7 @@ private fun LandingContent(
                         RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
                     )
                     .padding(top = 8.dp),
+                bottomPadding = 0.dp,
                 onSave = onSaveNote,
                 onDelete = onDeleteNote,
                 onSetFilter = onSetNoteFilter,
@@ -569,26 +744,31 @@ private fun LandingContent(
     }
 }
 
-private fun dragTargetIndex(
-    items: List<LazyGridItemInfo>,
-    fromPaneIndex: Int,
-    drag: Offset,
-    paneCount: Int,
-): Int? {
-    val source = items.firstOrNull { it.index == fromPaneIndex + 1 } ?: return null
-    val center = Offset(
-        source.offset.x + source.size.width / 2f + drag.x,
-        source.offset.y + source.size.height / 2f + drag.y,
-    )
-    return items
-        .filter { it.index in 1..paneCount }
-        .minByOrNull { item ->
-            val dx = item.offset.x + item.size.width / 2f - center.x
-            val dy = item.offset.y + item.size.height / 2f - center.y
-            dx * dx + dy * dy
-        }
-        ?.index
-        ?.minus(1)
+internal data class DragCell(
+    val index: Int,
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+)
+
+internal fun dragCellAt(cells: List<DragCell>, point: Offset): Int? =
+    cells.firstOrNull { cell ->
+        point.x >= cell.left &&
+            point.x < cell.left + cell.width &&
+            point.y >= cell.top &&
+            point.y < cell.top + cell.height
+    }?.index
+
+internal fun dragEdgePage(
+    x: Float,
+    width: Float,
+    page: Int,
+    pageCount: Int,
+): Int? = when {
+    x < width * 0.12f && page > 0 -> page - 1
+    x > width * 0.88f && page < pageCount - 1 -> page + 1
+    else -> null
 }
 
 @Composable
@@ -728,6 +908,7 @@ private fun PaneMonogram(@androidx.annotation.DrawableRes iconRes: Int) {
 private fun RecentsPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
@@ -745,7 +926,12 @@ private fun RecentsPane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(documents, key = { it.id }) { document ->
@@ -773,6 +959,7 @@ private fun RecentsPane(
 private fun BrowsePane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onImport: () -> Unit,
     onSelectFilter: (String?) -> Unit,
     onCreateCollection: (String) -> Unit,
@@ -857,7 +1044,12 @@ private fun BrowsePane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(documents, key = { it.id }) { document ->
@@ -913,6 +1105,7 @@ private fun BrowsePane(
 private fun ShelfPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     @StringRes titleRes: Int,
     @StringRes descRes: Int,
     shelfName: String,
@@ -944,7 +1137,12 @@ private fun ShelfPane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(documents, key = { it.id }) { document ->
@@ -972,6 +1170,7 @@ private fun ShelfPane(
 private fun LearningsPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onAdd: (String, String, String?) -> Unit,
     onDelete: (String) -> Unit,
 ) {
@@ -997,7 +1196,12 @@ private fun LearningsPane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(learnings, key = { it.id }) { learning ->
@@ -1061,6 +1265,7 @@ private fun LearningsPane(
 private fun NotesPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onSave: (String?, String, String) -> Unit,
     onDelete: (String) -> Unit,
     onSetFilter: (KnowledgeNoteFilter) -> Unit,
@@ -1106,13 +1311,6 @@ private fun NotesPane(
                     label = { Text(stringResource(R.string.knowledge_note_filter_open)) },
                 )
             }
-            item {
-                FilterChip(
-                    selected = state.noteFilter == KnowledgeNoteFilter.COMPLETED,
-                    onClick = { onSetFilter(KnowledgeNoteFilter.COMPLETED) },
-                    label = { Text(stringResource(R.string.knowledge_note_filter_completed)) },
-                )
-            }
         }
         if (filteredNotes.isEmpty()) {
             EmptyNotice(R.string.knowledge_empty_notes)
@@ -1133,7 +1331,12 @@ private fun NotesPane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(filteredNotes, key = { it.id }) { note ->
@@ -1175,6 +1378,7 @@ private fun NotesPane(
 private fun SearchPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onOpenDocument: (String) -> Unit,
     onOpenDestination: (com.waktu.app.data.knowledge.KnowledgeDestinationTarget, String?, String) -> Unit,
 ) {
@@ -1196,7 +1400,12 @@ private fun SearchPane(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = bottomPadding + 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(state.results, key = { it.kind.name + it.id }) { hit ->
@@ -1273,6 +1482,7 @@ private fun SearchPane(
 private fun ReaderPane(
     state: KnowledgeUiState,
     modifier: Modifier,
+    bottomPadding: Dp,
     onDelete: (String) -> Unit,
 ) {
     val documentId = state.readerDocumentId ?: return
@@ -1314,7 +1524,7 @@ private fun ReaderPane(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(vertical = 12.dp),
+                            .padding(top = 12.dp, bottom = bottomPadding + 12.dp),
                     )
                 }
             }

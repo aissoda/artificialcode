@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="knowledge_subtitle">Pustaka, pembelajaran dan nota anda sendiri. Semuanya kekal dalam peranti ini.</string>
     <string name="knowledge_search">Cari</string>
     <string name="knowledge_open_menu">Buka menu navigasi</string>
     <string name="knowledge_search_hint">Cari dokumen, nota dan pembelajaran</string>
@@ -8,7 +7,6 @@
     <string name="knowledge_searching">Mencari…</string>
     <string name="knowledge_layout_grid">Grid</string>
     <string name="knowledge_layout_list">Senarai</string>
-    <string name="knowledge_reorder_hint">Tekan lama dan seret panel untuk mengubah susunannya.</string>
     <string name="knowledge_move_earlier">Alih lebih awal</string>
     <string name="knowledge_move_later">Alih lebih lewat</string>
     <string name="knowledge_back">Kembali</string>
@@ -27,7 +25,6 @@
     <string name="knowledge_pane_notes_desc">Nota peribadi anda</string>
 
     <string name="knowledge_import">Import teks</string>
-    <string name="knowledge_import_hint">Fail teks biasa disalin ke dalam aplikasi. Tiada apa dimuat naik.</string>
     <string name="knowledge_imported_count">%1$d fail diimport</string>
     <string name="knowledge_import_failed_unsupported">Hanya fail teks biasa boleh diimport.</string>
     <string name="knowledge_import_failed_too_large">Fail ini terlalu besar untuk diimport.</string>
@@ -74,9 +71,6 @@
     <string name="knowledge_note_body">Nota</string>
     <string name="knowledge_note_filter_all">Semua</string>
     <string name="knowledge_note_filter_open">Terbuka</string>
-    <string name="knowledge_note_filter_completed">Selesai</string>
-    <string name="knowledge_note_mark_complete">Tanda selesai</string>
-    <string name="knowledge_note_mark_open">Tanda terbuka</string>
     <string name="knowledge_learning_add">Pembelajaran baharu</string>
     <string name="knowledge_learning_body">Petikan</string>
     <string name="knowledge_learning_source">Sumber (pilihan)</string>

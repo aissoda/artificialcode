@@ -2,6 +2,7 @@ package com.waktu.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -238,7 +240,62 @@ fun WaktuApp() {
     val darkTheme = mode.isDark(isSystemInDarkTheme())
 
     WaktuTheme(theme = theme, darkTheme = darkTheme) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            val waveBase = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+            val waveAccent = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f)
+            Canvas(Modifier.matchParentSize()) {
+                val boundary = size.height * 0.40f
+                val first = Path().apply {
+                    moveTo(0f, boundary + size.height * .10f)
+                    cubicTo(
+                        size.width * .18f,
+                        boundary,
+                        size.width * .32f,
+                        boundary,
+                        size.width * .5f,
+                        boundary,
+                    )
+                    cubicTo(
+                        size.width * .68f,
+                        boundary + size.height * .01f,
+                        size.width * .83f,
+                        boundary + size.height * .12f,
+                        size.width,
+                        boundary + size.height * .05f,
+                    )
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(first, waveBase)
+                val second = Path().apply {
+                    moveTo(0f, boundary + size.height * .22f)
+                    cubicTo(
+                        size.width * .22f,
+                        boundary + size.height * .16f,
+                        size.width * .37f,
+                        boundary + size.height * .27f,
+                        size.width * .58f,
+                        boundary + size.height * .18f,
+                    )
+                    cubicTo(
+                        size.width * .75f,
+                        boundary + size.height * .10f,
+                        size.width * .88f,
+                        boundary + size.height * .22f,
+                        size.width,
+                        boundary + size.height * .15f,
+                    )
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(second, waveAccent)
+            }
             NavDisplay(
                 backStack = listOf(navigation.route),
                 onBack = ::goBack,
@@ -339,40 +396,18 @@ fun WaktuApp() {
                                 safeBottom + 12.dp + 8.dp
                         },
                     shape = RoundedCornerShape(percent = 50),
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
-                    tonalElevation = 3.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                    tonalElevation = 0.dp,
                     shadowElevation = 6.dp,
                 ) {
-                    val highlight = MaterialTheme.colorScheme.surfaceBright.copy(alpha = 0.22f)
-                    val shade = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-                    Box {
-                        Canvas(Modifier.matchParentSize()) {
-                            drawRoundRect(
-                                color = highlight,
-                                topLeft = androidx.compose.ui.geometry.Offset.Zero,
-                                size = size,
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
-                            )
-                            drawRoundRect(
-                                color = shade,
-                                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * .55f),
-                                size = androidx.compose.ui.geometry.Size(size.width, size.height * .45f),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(percent = 50),
-                                )
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val current = navigation.route
-                            bottomDestinations.forEach { destination ->
+                    ) {
+                        val current = navigation.route
+                        bottomDestinations.forEach { destination ->
                             val selected = current == destination.route
                             Column(
                                 modifier = Modifier
@@ -412,7 +447,6 @@ fun WaktuApp() {
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            }
                             }
                         }
                     }

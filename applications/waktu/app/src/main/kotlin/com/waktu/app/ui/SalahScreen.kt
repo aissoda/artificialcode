@@ -16,10 +16,9 @@ internal fun SalahScreen(
     onOpenSettings: () -> Unit,
     bottomPadding: Dp,
 ) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent) {
         Column(
-            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(bottom = bottomPadding),
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         ) {
             WaktuTabSelector(
                 labels = listOf(
@@ -28,9 +27,16 @@ internal fun SalahScreen(
                 ),
                 selectedIndex = if (qibla) 1 else 0,
                 onSelect = { onSelect(it == 1) },
-                showWave = true,
+                showIndicator = true,
             )
-            if (qibla) QiblaTabScreen() else HomeScreen(onOpenSettings)
+            if (qibla) {
+                QiblaTabScreen(bottomPadding = bottomPadding)
+            } else {
+                HomeScreen(
+                    onOpenSettings = onOpenSettings,
+                    bottomPadding = bottomPadding,
+                )
+            }
         }
     }
 }

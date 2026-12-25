@@ -13,10 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.waktu.app.R
 
 @Composable
 fun QiblaTabScreen(
+    bottomPadding: Dp = 0.dp,
     viewModel: QiblaViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = QiblaViewModel.Factory,
     ),
@@ -25,7 +27,8 @@ fun QiblaTabScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(

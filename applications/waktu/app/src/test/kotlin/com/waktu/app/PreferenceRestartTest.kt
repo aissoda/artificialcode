@@ -103,6 +103,34 @@ class PreferenceRestartTest {
         }
     }
 
+    @Test fun simpleFardhuVolumeSaveReloadPreservesOtherOptionsAndCancelDoesNotWrite() = runBlocking {
+        open {
+            val store = DataStoreAlarmSettingsStore(it)
+            store.setEnabled(true)
+            store.setReminder(
+                Prayer.FAJR,
+                ReminderOptions(ReminderMode.FULL, lead = 4, volume = 37, shortVibration = false),
+            )
+            // A cancelled draft never calls setReminder, so this transient value is not persisted.
+            val cancelledDraft = store.current().options(Prayer.FAJR).copy(volume = 82)
+            assertEquals(82, cancelledDraft.volume)
+            assertEquals(37, store.current().options(Prayer.FAJR).volume)
+        }
+        open {
+            val store = DataStoreAlarmSettingsStore(it)
+            assertEquals(
+                ReminderOptions(ReminderMode.FULL, lead = 4, volume = 37, shortVibration = false),
+                store.current().options(Prayer.FAJR),
+            )
+            store.setReminder(Prayer.FAJR, store.current().options(Prayer.FAJR).copy(volume = 0))
+            assertEquals(0, store.current().options(Prayer.FAJR).volume)
+            assertEquals(100, store.current().options(Prayer.DHUHR).volume)
+        }
+        open {
+            assertEquals(0, DataStoreAlarmSettingsStore(it).current().options(Prayer.FAJR).volume)
+        }
+    }
+
     @Test fun soundVibrateAlertAndRememberedLeadPersistAcrossRestart() = runBlocking {
         open {
             val store = DataStoreAlarmSettingsStore(it)

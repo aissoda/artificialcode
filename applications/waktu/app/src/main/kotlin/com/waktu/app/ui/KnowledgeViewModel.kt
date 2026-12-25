@@ -50,8 +50,10 @@ enum class KnowledgePane {
         val landingPanes: List<KnowledgePane> = listOf(
             RECENTS,
             BROWSE,
-            LEARNINGS,
             BAITULHIKMAH,
+            LEARNINGS,
+            NOTES,
+            MUKTAYAT,
         )
     }
 }

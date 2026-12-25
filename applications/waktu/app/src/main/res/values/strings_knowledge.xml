@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="knowledge_subtitle">Your own local library, learnings and notes. Everything stays on this device.</string>
     <string name="knowledge_search">Search</string>
     <string name="knowledge_open_menu">Open navigation menu</string>
     <string name="knowledge_search_hint">Search documents, notes and learnings</string>
@@ -8,7 +7,6 @@
     <string name="knowledge_searching">Searching…</string>
     <string name="knowledge_layout_grid">Grid</string>
     <string name="knowledge_layout_list">List</string>
-    <string name="knowledge_reorder_hint">Hold and drag a pane to change its order.</string>
     <string name="knowledge_move_earlier">Move earlier</string>
     <string name="knowledge_move_later">Move later</string>
     <string name="knowledge_back">Back</string>
@@ -27,7 +25,6 @@
     <string name="knowledge_pane_notes_desc">Your own notes</string>
 
     <string name="knowledge_import">Import text</string>
-    <string name="knowledge_import_hint">Plain text files are copied into the app. Nothing is uploaded.</string>
     <string name="knowledge_imported_count">Imported %1$d file(s)</string>
     <string name="knowledge_import_failed_unsupported">Only plain text files can be imported.</string>
     <string name="knowledge_import_failed_too_large">This file is too large to import.</string>
@@ -74,9 +71,6 @@
     <string name="knowledge_note_body">Note</string>
     <string name="knowledge_note_filter_all">All</string>
     <string name="knowledge_note_filter_open">Open</string>
-    <string name="knowledge_note_filter_completed">Completed</string>
-    <string name="knowledge_note_mark_complete">Mark complete</string>
-    <string name="knowledge_note_mark_open">Mark open</string>
     <string name="knowledge_learning_add">New learning</string>
     <string name="knowledge_learning_body">Passage</string>
     <string name="knowledge_learning_source">Source (optional)</string>

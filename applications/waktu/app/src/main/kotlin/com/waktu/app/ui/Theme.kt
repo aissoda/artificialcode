@@ -12,6 +12,7 @@ import com.waktu.app.data.preferences.AppTheme
 internal object WaktuType {
     val title = 20.sp
     val tab = 17.sp
+    val time = 20.sp
     val section = 16.sp
     val body = 15.sp
     val button = 14.sp
