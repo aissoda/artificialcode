@@ -121,8 +121,8 @@ alone while it runs so the reviews match the tested code.
    - Waktu: `python3 scripts/verify.py waktu` (Gradle unit tests, lint and
      debug assembly).
 
-   Node and Python checks must report at least one test. A failed exit status
-   is not accepted as success.
+   Node and Python must exit successfully with at least one passing test.
+   A suite that skips every test goes back to Developer.
 3. **Failed tests go straight to Developer** with a short failure excerpt.
    After a pass, QA checks acceptance evidence and Reviewer independently
    inspects the changes for regressions, security risks and missing tests.
@@ -133,8 +133,10 @@ alone while it runs so the reviews match the tested code.
 5. **Two passes advance the roadmap.** Both readers must pass the latest
    checked work. Developer updates `app/docs/handoff.md` during each assignment.
    The last approved milestone ends the run and revokes edit access. A human
-   decision, invalid verdict or exhausted repair budget also ends the run
-   and closes the grant once workers are idle.
+   decision, conflicting verdicts, changed Developer permissions or exhausted
+   repair budget also ends the run and closes the grant once workers are idle.
+   If project files change during checks or review, inspect the changes before
+   approving another run. Keep test outputs in temporary storage.
 
 For web apps, include browser tests in the approved native suite using
 available tools. `run` does not install or launch a browser on its own.

@@ -156,7 +156,8 @@ class Team(unittest.TestCase):
             args = argparse.Namespace(app="demo", runner="python", role="Developer",
                                       key="D1", brief="Add a test")
             with patch.object(t, "ROOT", root), patch.object(t, "STATE", statefile), \
-                    patch.object(t, "validate", return_value={"id":"ses_Developer"}), \
+                    patch.object(t, "validate", return_value={
+                        "id":"ses_Developer", "permissions": t.grants("demo", "Developer")}), \
                     patch.object(t, "api") as api:
                 t.approve(self.state, args, {})
                 self.assertEqual(self.state["app"], "demo")

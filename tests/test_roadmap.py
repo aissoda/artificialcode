@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -101,14 +102,72 @@ class Roadmap(unittest.TestCase):
         self.assertTrue(self.permissions)
 
     def test_manual_inspection_gate(self):
-        state = dict(self.state, app="demo")
+        state = dict(self.state, app="demo", runner="python")
+        (self.tests / "test_example.py").write_text(
+            "import unittest\nclass Tests(unittest.TestCase):\n    def test_ok(self): pass\n")
+        with patch("builtins.print"):
+            self.assertEqual(team.check(state), 0)
+        passed = state["verification"]
         for role in ("QA", "Reviewer"):
-            for check in ({}, {"exit": 1}):
+            for check in ({}, {"exit": 1}, {"exit": 0}):
                 state["verification"] = check
                 with self.assertRaises(ValueError):
                     team.gate(state, role)
-            state["verification"] = {"exit": 0}
+            state["verification"] = passed
             team.gate(state, role)
+        (self.tests.parent / "totals.py").write_text("total = 0")
+        for role in ("QA", "Reviewer"):
+            with self.assertRaises(ValueError):
+                team.gate(state, role)
+
+    def test_changed_source_before_review_closes_roadmap(self):
+        self.approve("Add totals")
+        self.pause_after = "M1-D0"
+        self.cli("run")
+        self.cli("resume")
+        self.assertEqual(team.check(self.state), 0)
+        (self.tests / "test_total.py").write_text("raise AssertionError")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.cli("run")
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.permissions)
+
+    def test_changed_source_after_review_cannot_advance(self):
+        self.approve("Add totals", "Export CSV")
+        source = self.tests.parent / "totals.py"
+        source.write_text("total = 1")
+        self.pause_after = "M1-V0"
+        self.cli("run")
+        source.write_text("total = 0")
+        self.cli("resume")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.cli("run")
+        self.assertEqual(len(self.jobs), 3)
+        self.assertFalse(self.permissions)
+
+    def test_change_between_dispatches_drains_first_reader_before_close(self):
+        self.approve("Add totals")
+
+        def change_after_qa(method, path, body=None):
+            result = self.api(method, path, body)
+            if method == "post" and path == "session/ses_QA/prompt":
+                (self.tests.parent / "totals.py").write_text("total = 0")
+            return result
+
+        with patch.object(team, "api", change_after_qa), self.assertRaisesRegex(ValueError, "changed"):
+            self.cli("run")
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA"])
+        self.assertFalse(self.pending)
+        self.assertFalse(self.permissions)
+
+    def test_changes_during_tests_invalidate_verification(self):
+        state = dict(self.state, app="demo", runner="python", roadmap={})
+        (self.tests / "test_change.py").write_text(
+            "from pathlib import Path\nimport unittest\nclass Tests(unittest.TestCase):\n"
+            "    def test_ok(self): Path('totals.py').write_text('total = 1')\n")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            team.check(state)
+        self.assertNotIn("verification", self.state)
 
     def test_red_then_green_advances_and_revokes(self):
         self.approve("Add totals", "Export CSV")
@@ -126,6 +185,30 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(self.permissions, [])
         self.assertNotIn("roadmap", self.state)
         self.assertNotIn("verification", self.state)
+
+    @patch("builtins.print")
+    def test_python_needs_an_executed_pass(self, _print):
+        state = dict(self.state, app="demo", runner="python")
+        suite = self.tests / "test_skip.py"
+        skipped = ("import unittest\nclass Tests(unittest.TestCase):\n"
+                   "    @unittest.skip('pending')\n    def test_pending(self): pass\n")
+        suite.write_text(skipped)
+        self.assertNotEqual(team.check(state), 0)
+        self.assertIn("No passing tests", state["verification"]["detail"])
+        suite.write_text(skipped + "    def test_ok(self): pass\n")
+        self.assertEqual(team.check(state), 0)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional")
+    @patch("builtins.print")
+    def test_node_needs_an_executed_pass(self, _print):
+        state = dict(self.state, app="demo", runner="node")
+        suite = self.tests / "skip.test.cjs"
+        skipped = "const test = require('node:test'); test.skip('pending', () => {});\n"
+        suite.write_text(skipped)
+        self.assertNotEqual(team.check(state), 0)
+        self.assertIn("No passing tests", state["verification"]["detail"])
+        suite.write_text(skipped + "test('ok', () => {});\n")
+        self.assertEqual(team.check(state), 0)
 
     def test_repairs_share_a_bound_and_change_strategy(self):
         self.approve("Add totals")
@@ -160,6 +243,20 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(len(self.jobs), 3)
         self.assertFalse(self.permissions)
 
+    def test_inline_verdict_conflict_stops(self):
+        self.approve("Add totals")
+        self.replies["M1-Q0"] = "DONE M1-Q0\nPASS: totals work; STOP: data loss"
+        with self.assertRaisesRegex(ValueError, "M1-Q0"):
+            self.cli("run")
+        self.assertFalse(self.permissions)
+
+    def test_truncation_cannot_hide_a_blocker(self):
+        self.approve("Add totals")
+        self.replies["M1-V0"] = "DONE M1-V0\nPASS: " + "x" * 1200 + "\nSTOP: data loss"
+        with self.assertRaisesRegex(ValueError, "M1-V0"):
+            self.cli("run")
+        self.assertFalse(self.permissions)
+
     def test_old_research_id_cannot_stand_in_for_developer(self):
         old = dict(role="Researcher", status="done", report="DONE M1-D0\npublic docs")
         team.save(dict(self.state, tasks={"M1-D0": old}))
@@ -171,6 +268,26 @@ class Roadmap(unittest.TestCase):
         self.approve("Add totals")
         self.replies["M1-D0"] = "BLOCKED M1-D0\nNeed dependency approval"
         with self.assertRaisesRegex(ValueError, "dependency"):
+            self.cli("run")
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.permissions)
+
+    def test_missing_grant_stops_initial_assignment(self):
+        self.approve("Add totals")
+        self.permissions.clear()
+        with self.assertRaisesRegex(ValueError, "permission mismatch"):
+            self.cli("run")
+        self.assertFalse(self.jobs)
+        self.assertNotIn("app", self.state)
+
+    def test_wider_grant_blocks_repair_and_revokes(self):
+        self.approve("Add totals")
+        self.failures.add("M1-D0")
+        self.pause_after = "M1-D0"
+        self.cli("run")
+        self.permissions.append(dict(action="edit", resource="*", effect="allow"))
+        self.cli("resume")
+        with self.assertRaisesRegex(ValueError, "permission mismatch"):
             self.cli("run")
         self.assertEqual(len(self.jobs), 1)
         self.assertFalse(self.permissions)

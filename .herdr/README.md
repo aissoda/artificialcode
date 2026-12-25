@@ -38,16 +38,25 @@ python3 .herdr/orchestrator.py approve my-app python 'Persist entries across res
 python3 .herdr/orchestrator.py run
 ```
 
-`run` handles dispatch, waits and checks. Only Developer sees failed tests.
+`run` handles dispatch, waits and checks. Failed checks go straight to Developer.
 Green checks trigger parallel QA and Reviewer tasks. Both must return `DONE ID`
 then `PASS: evidence`. `BLOCKED ID` then `FIX: defect` requests a repair;
 `STOP: reason` or malformed reports require intervention. Five repairs per
 milestone, with a `Strategy:` explanation on repair three. Success and terminal
 blockers revoke access. Errors contacting workers or running tools can leave
 access active: inspect `status` and the tabs before continuing or closing.
-Use `resume` then `run` after a pause. Do not edit files during a roadmap;
-the controller tracks assignments, not external file changes. Without milestone
-arguments `approve` enables manual `send`, `wait` and `check` instead.
+Use `resume` then `run` after a pause. Without milestone arguments `approve`
+enables manual `send`, `wait` and `check` instead.
+
+The controller checks the Developer grant before each assignment. Python and
+Node need at least one passing test. The controller compares project files
+before and after checks, before dispatching readers and before accepting their
+results. Changes stop the roadmap; inspect the files before approving again.
+Keep outputs outside the project or in temporary storage. The comparison
+excludes `.git`, `node_modules`, `.venv`, `__pycache__` and Waktu's `.gradle`,
+`.kotlin` and `build` directories. It records symlink targets and sensitive
+file metadata without following links or reading key and environment files.
+Keep external inputs and dependencies stable throughout the run.
 
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close

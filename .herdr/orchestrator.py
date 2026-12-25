@@ -1,6 +1,7 @@
 """Level B: one approved project, persistent OpenCode sessions."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -112,6 +113,49 @@ def running(state):
             if t["status"] in ("running", "unconfirmed")]
 
 
+class RoadmapBlocked(ValueError):
+    """A terminal outcome that requires intervention."""
+
+
+def snapshot(state):
+    """Fingerprint project inputs, including untracked files in newly created apps."""
+    root = scope(state["app"])
+    ignored = {".git", "__pycache__", "node_modules", ".venv"}
+    if state["runner"] == "waktu":
+        ignored.update({".gradle", ".kotlin", "build"})
+    digest = hashlib.sha256()
+
+    def visit(directory):
+        for path in sorted(directory.iterdir()):
+            if path.is_symlink():
+                content = os.readlink(path)
+            elif path.is_dir():
+                if path.name not in ignored:
+                    visit(path)
+                continue
+            elif not path.is_file():
+                raise RoadmapBlocked("Unexpected special file in project")
+            elif ".env" in path.name or path.suffix in (".pem", ".jks", ".keystore"):
+                info = path.stat()
+                content = (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            else:
+                file_hash = hashlib.sha256()
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        file_hash.update(chunk)
+                content = file_hash.hexdigest()
+            entry = (str(path.relative_to(root)), path.lstat().st_mode, content)
+            digest.update(json.dumps(entry).encode())
+
+    visit(root)
+    return digest.hexdigest()
+
+
+def require_current(state):
+    if state["verification"].get("snapshot") != snapshot(state):
+        raise RoadmapBlocked("Project changed since verification; inspect and recheck")
+
+
 def gate(state, role):
     active = running(state)
     if state.get("pending") or state["paused"] or role in active or len(active) >= 2:
@@ -121,8 +165,10 @@ def gate(state, role):
     if role != "Researcher" and ("Developer" in active or
             (role == "Developer" and any(r != "Researcher" for r in active))):
         raise ValueError("Finish the active development or inspection task first")
-    if role in ("QA", "Reviewer") and state.get("verification", {}).get("exit") != 0:
-        raise ValueError("Inspect only after the current check passes")
+    if role in ("QA", "Reviewer"):
+        if state.get("verification", {}).get("exit") != 0:
+            raise ValueError("Inspect only after the current check passes")
+        require_current(state)
 
 
 def refresh(state, active):
@@ -139,6 +185,11 @@ def refresh(state, active):
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
+        if "roadmap" in state and task["role"] in ("QA", "Reviewer"):
+            markers = re.findall(r"\b(?:PASS|FIX|STOP)\s*:", evidence, re.IGNORECASE)
+            if len(markers) != 1:
+                task.update(status="blocked", report="Missing or conflicting verdict; inspect reply")
+                continue
         task.update(status="done" if done else "blocked", report=text[:1200],
                     stopped=last.get("finish") == "stop")
 
@@ -154,6 +205,8 @@ def dispatch(state, args, active):
         raise ValueError("Developer is busy")
     if sid in active:
         raise ValueError("Worker busy or awaiting permission")
+    if role == "Developer" and session.get("permissions") != grants(state["app"], role):
+        raise RoadmapBlocked("Developer permission mismatch; stop work and confirm scope closure")
     if role == "Researcher" and (session["model"]["providerID"] != "opencode"
                                  or not session["model"]["id"].endswith("-free")):
         raise ValueError("Choose a free OpenCode research model before sending")
@@ -228,6 +281,20 @@ def close(state, active):
     save(state)
 
 
+def has_pass(runner, output):
+    if runner == "node":
+        counts = re.findall(r"(?m)^(?:#|ℹ) pass (\d+)\s*$", output)
+        return bool(counts and int(counts[-1]) > 0)
+    if runner == "python":
+        runs = re.findall(r"(?m)^Ran (\d+) tests? in ", output)
+        summary = re.search(r"(?m)^OK(?: \((.*)\))?\s*\Z", output)
+        if not runs or not summary:
+            return False
+        excluded = re.findall(r"(?:skipped|expected failures)=(\d+)", summary[1] or "")
+        return int(runs[-1]) > sum(map(int, excluded))
+    return runner == "waktu"  # Gradle reports success via its exit status.
+
+
 def check(state, active=()):
     if (not state.get("app") or state.get("pending") or state["paused"]
             or "Developer" in running(state) or state["sessions"]["Developer"] in active):
@@ -240,14 +307,16 @@ def check(state, active=()):
            "waktu": [sys.executable, str(ROOT / "scripts/verify.py"), "waktu"]}[state["runner"]]
     state.pop("verification", None)
     save(state)
+    inputs = snapshot(state)
     result = subprocess.run(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", timeout=600)
+    if inputs != snapshot(state):
+        raise RoadmapBlocked("Project changed during verification; inspect and recheck")
     output = result.stdout
     code = result.returncode
-    if state["runner"] == "node" and not re.search(r"tests [1-9]\d*", output):
-        code = code or 1
-    if state["runner"] == "python" and not re.search(r"Ran [1-9]\d* tests?", output):
-        code = code or 1
+    if not code and not has_pass(state["runner"], output):
+        code = 1
+        output += "\nERROR: No passing tests reported; check discovery and skips."
     lines = output.strip().splitlines()
     if code:
         start = next((i for i, line in enumerate(lines) if re.search(
@@ -256,7 +325,7 @@ def check(state, active=()):
     else:
         detail = " ".join(line.strip() for line in lines if re.search(
             r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
-    state["verification"] = {"command": cmd, "exit": code, "detail": detail}
+    state["verification"] = {"command": cmd, "exit": code, "detail": detail, "snapshot": inputs}
     save(state)
     if "roadmap" not in state:
         print("\n".join(lines[-40:]))
@@ -264,15 +333,11 @@ def check(state, active=()):
     return code
 
 
-class RoadmapBlocked(ValueError):
-    """Terminal outcome with no outstanding workers."""
-
-
 def verdict(key, task):
     """Only explicit, completed inspection reports can advance or request repairs."""
     header, _, evidence = task["report"].partition("\n")
     evidence = evidence.strip()
-    if task.get("stopped") and not re.search(r"\n\s*(?:PASS|FIX|STOP):", evidence):
+    if task.get("stopped"):
         if task["status"] == "done" and re.match(r"PASS:\s*\S", evidence):
             return ""
         if header == "BLOCKED " + key and re.match(r"FIX:\s*\S", evidence):
@@ -295,6 +360,8 @@ def step(state, active):
         return "wait"
     if any(sid in active for role, sid in state["sessions"].items() if role != "Architect"):
         raise ValueError("Unexpected active worker; inspect tabs")
+    if plan.get("blocked"):
+        raise RoadmapBlocked(plan["blocked"])
     index, attempt = plan["index"], plan["repairs"]
     milestone = f"M{index+1}"
     criteria = plan["items"][index]
@@ -315,6 +382,7 @@ def step(state, active):
         check(state, active)
         return "continue"
     verified = state["verification"]
+    require_current(state)
     if verified["exit"]:
         findings = f"Check exit {verified['exit']}: {verified['detail']}"
     else:
@@ -368,9 +436,14 @@ def run():
             active = current(state)
             try:
                 action = step(state, active)
-            except RoadmapBlocked:
-                close(state, active)
-                raise
+            except RoadmapBlocked as error:
+                if not running(state):
+                    close(state, active)
+                    raise
+                # The first reader was already sent when the second gate failed.
+                state["roadmap"]["blocked"] = str(error)
+                save(state)
+                action = "wait"
         if action == "stop":
             return
         if action == "wait":
@@ -411,6 +484,9 @@ def main():
             state["paused"] = args.action == "pause"
         save(state)
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks")}
+        if "verification" in summary:
+            summary["verification"] = {k: v for k, v in summary["verification"].items()
+                                       if k != "snapshot"}
         if "roadmap" in state:
             plan = state["roadmap"]
             summary["roadmap"] = dict(milestone=plan["index"]+1, total=len(plan["items"]),
