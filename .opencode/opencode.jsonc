@@ -39,6 +39,22 @@
       {"action":"shell","resource":"python3 .herdr/orchestrator.py check","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py approve *","effect":"ask"}
     ]},
+    "debugger": {"permissions":[
+      {"action":"*","resource":"*","effect":"deny"},
+      {"action":"read","resource":"*","effect":"allow"},
+      {"action":"glob","resource":"*","effect":"allow"},
+      {"action":"grep","resource":"*","effect":"allow"},
+      {"action":"read","resource":"*.env*","effect":"deny"},
+      {"action":"read","resource":"*.jks","effect":"deny"},
+      {"action":"read","resource":"*.keystore","effect":"deny"},
+      {"action":"read","resource":"*.pem","effect":"deny"},
+      {"action":"question","resource":"*","effect":"allow"},
+      {"action":"shell","resource":"git status","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/rescue.py status","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/rescue.py pause","effect":"ask"},
+      {"action":"shell","resource":"python3 .herdr/rescue.py recover","effect":"ask"},
+      {"action":"shell","resource":"python3 scripts/verify.py","effect":"ask"}
+    ]},
     "developer": {"permissions":[
       {"action":"*","resource":"*","effect":"deny"},
       {"action":"read","resource":"*","effect":"allow"},

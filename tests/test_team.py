@@ -22,9 +22,9 @@ class Team(unittest.TestCase):
 
     def test_roles(self):
         self.assertEqual(list(self.team.ROLES),
-                         ["Architect", "Developer", "Researcher", "Reviewer", "QA"])
+                         ["Architect", "Developer", "Researcher", "Reviewer", "QA", "Debugger"])
         self.assertEqual([v["model"].split("#")[1] for v in self.team.ROLES.values()],
-                         ["high", "medium", "low", "high", "medium"])
+                         ["high", "medium", "low", "high", "medium", "high"])
 
     def test_history_excludes_private_data(self):
         import history
@@ -55,7 +55,7 @@ class Team(unittest.TestCase):
                 sessions = t.provision()
                 saved[sessions["QA"]]["model"]["variant"] = "high"
                 self.assertEqual(t.provision(), sessions)
-                self.assertEqual(sum(c.args[0] == "post" for c in api.call_args_list), 5)
+                self.assertEqual(sum(c.args[0] == "post" for c in api.call_args_list), 6)
                 self.assertTrue(all(s["location"]["directory"] == directory and
                                     s["permissions"] == [] for s in saved.values()))
                 self.assertEqual(saved[sessions["QA"]]["model"]["variant"], "high")

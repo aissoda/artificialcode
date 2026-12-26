@@ -7,8 +7,10 @@ Open Herdr Desktop and select **Artificialcode → Architect**. Describe the
 app there. Approve the design and allow the scoped `approve` command once.
 Architect runs the approved milestones in order. Failed checks go back to
 Developer; passing checks go to QA and Reviewer. Researcher handles public
-questions. Verify,
-Git and Runtime are utility shells. `/project`, `/status`, `/pause`,
+questions. For stalls, open **Debugger** and use `/debug-status` or `/debug-herdr`.
+Approve `--recover` for automated escalation and `--browser tests/recovery.html`
+for a trusted Chrome harness. Verify, Git and Runtime are utility shells.
+`/project`, `/status`, `/pause`,
 `/resume`, `/delegate`, `/review` and `/handoff` are available in Architect.
 
 ## Set up a clone
@@ -25,7 +27,7 @@ python3 .herdr/bootstrap.py
 python3 .herdr/bootstrap.py --apply
 ```
 
-Setup resolves this clone's path and creates five local OpenCode sessions
+Setup resolves this clone's path and creates six local OpenCode sessions
 using [the team settings](.herdr/workspace.json). Reapplying preserves model
 changes. The [reviewed session history](docs/history.md) travels with Git.
 Raw chats, login credentials and outstanding approvals stay on each machine.

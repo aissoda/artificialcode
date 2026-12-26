@@ -31,6 +31,8 @@ class Roadmap(unittest.TestCase):
             self.addCleanup(p.stop)
         team.save(dict(sessions=self.sessions, tasks={}, paused=False))
         self.permissions = []
+        self.debug_permissions = []
+        self.transfers = []
         self.jobs = []
         self.messages = {}
         self.replies = {}
@@ -55,7 +57,12 @@ class Roadmap(unittest.TestCase):
         sid = path.split("/")[1]
         role = sid[4:]
         if method == "patch":
-            self.permissions = body["permissions"]
+            if role == "Debugger":
+                self.debug_permissions = body["permissions"]
+            else:
+                self.permissions = body["permissions"]
+            self.transfers.append((role, bool(body["permissions"])))
+            self.assertFalse(self.permissions and self.debug_permissions)
         elif method == "post":
             self.assertNotIn("model", body)
             self.jobs.append((role, body["text"]))
@@ -66,7 +73,8 @@ class Roadmap(unittest.TestCase):
             return {"data": self.messages.get(role, [])}
         else:
             return dict(id=sid, location=dict(directory=str(team.ROOT)),
-                        agent=team.ROLES[role]["agent"], permissions=self.permissions)
+                        agent=team.ROLES[role]["agent"],
+                        permissions=self.debug_permissions if role == "Debugger" else self.permissions)
 
     @property
     def pending(self):
@@ -80,7 +88,9 @@ class Roadmap(unittest.TestCase):
             role = task["role"]
             if task["status"] != "running" or role not in self.pending:
                 continue
-            if role == "Developer":
+            if role in ("Developer", "Debugger"):
+                if role == "Debugger":
+                    self.assertTrue(self.debug_permissions)
                 passed = key not in self.failures
                 (self.tests / "test_total.py").write_text(
                     "import unittest\nclass Totals(unittest.TestCase):\n"
@@ -119,6 +129,177 @@ class Roadmap(unittest.TestCase):
         for role in ("QA", "Reviewer"):
             with self.assertRaises(ValueError):
                 team.gate(state, role)
+
+    def test_debugger_takes_disagreement_and_preserves_reason(self):
+        self.approve("Add totals", "Export CSV", "--recover")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: " + "covered " * 36 + "negative totals lost"
+        self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs], [
+            "Developer", "QA", "Reviewer", "Debugger", "QA", "Reviewer", "Developer", "QA", "Reviewer"])
+        self.assertIn("negative totals lost", self.jobs[3][1])
+        self.assertIn("Add totals", self.jobs[3][1])
+        self.assertIn(("Debugger", True), self.transfers)
+        self.assertFalse(self.debug_permissions or self.permissions)
+        self.assertEqual(self.state["last_recovery"]["app"], "demo")
+
+    def test_second_failed_check_escalates_then_rechecks(self):
+        self.approve("Add totals", "--recover")
+        self.failures.update(("M1-D0", "M1-D1"))
+        self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Developer", "Debugger", "QA", "Reviewer"])
+
+    def test_missing_evidence_is_not_a_repair(self):
+        self.approve("Add totals", "--recover")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: Browser result missing"
+        with self.assertRaisesRegex(ValueError, "Browser result missing"):
+            self.cli("run")
+        self.assertEqual(len(self.jobs), 3)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_debugger_no_progress_stops(self):
+        self.approve("Add totals", "--recover")
+        self.failures.update(("M1-D0", "M1-D1", "M1-X1", "M1-X2"))
+        with self.assertRaisesRegex(ValueError, "progress"):
+            self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs].count("Debugger"), 2)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_debugger_cannot_be_dispatched_manually(self):
+        self.approve()
+        with self.assertRaises(ValueError):
+            self.cli("send", "Debugger", "D1", "unscheduled edit")
+
+    def test_browser_evidence_goes_to_both_readers(self):
+        self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
+        with patch("browser_check.run", return_value="PASS: CSP blocked") as browser:
+            self.cli("run")
+        browser.assert_called_once()
+        for _, text in self.jobs[1:]:
+            self.assertIn("PASS: CSP blocked", text)
+
+    def test_interrupted_transfer_forces_close(self):
+        self.approve("Add totals", "--recover")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: wrong total"
+        def lost(method, path, *args, **kwargs):
+            result = self.api(method, path, *args, **kwargs)
+            if method == "patch" and path.endswith("ses_Debugger"):
+                raise TimeoutError
+            return result
+        with patch.object(team, "api", lost), self.assertRaises(TimeoutError):
+            self.cli("run")
+        self.assertTrue(self.state["pending"])
+        self.assertTrue(self.debug_permissions)
+        with self.assertRaises(ValueError):
+            self.cli("run")
+        self.cli("close")
+        self.assertFalse(self.debug_permissions or self.permissions)
+
+    def test_debugger_recovers_only_missing_approved_developer_access(self):
+        import rescue
+        self.approve("Add totals", "--recover")
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Developer"), self.assertRaises(ValueError):
+            rescue.control("pause")
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Debugger"):
+            self.permissions.clear()
+            rescue.control("recover")
+            self.assertEqual(self.permissions, team.grants("demo", "Developer"))
+            rescue.control("pause")
+            self.assertTrue(self.state["paused"])
+            with self.assertRaises(ValueError):
+                rescue.control("recover")
+            self.assertTrue(self.state["paused"])
+            with self.assertRaises(ValueError):
+                rescue.control("tools", ".herdr/bootstrap.py")
+        self.cli("resume")
+        self.cli("run")
+        with self.assertRaises(ValueError):
+            rescue.control("recover")
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_maintenance_requires_verify_and_blocks_approval(self):
+        import rescue
+        with patch.dict(os.environ, {}, clear=True):
+            for target in (".herdr/orchestrator.py", ".herdr/rescue.py", ".opencode/opencode.jsonc",
+                           "applications/demo/app/test.py", "*"):
+                with self.assertRaises(ValueError):
+                    rescue.control("tools", target)
+            rescue.control("tools", "scripts/doctor.py")
+            self.assertEqual(self.debug_permissions, [
+                dict(action="edit", resource="scripts/doctor.py", effect="allow")])
+            with self.assertRaises(ValueError):
+                self.approve("Add totals")
+            self.cli("close")
+            self.assertFalse(self.debug_permissions)
+
+    def test_persistent_timeout_requests_one_read_only_diagnosis(self):
+        self.approve("Add totals", "--recover")
+        self.lost = "Developer"
+        with self.assertRaises(TimeoutError):
+            self.cli("run")
+        state = self.state
+        team.timeout_diagnosis(state, "M1-D0", ["ses_Developer"])
+        team.timeout_diagnosis(state, "M1-D0", ["ses_Developer"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
+        self.assertFalse(self.debug_permissions)
+        self.assertIn("read-only", self.jobs[-1][1])
+
+    def test_no_recovery_on_stop_or_unknown_permissions(self):
+        self.approve("Add totals", "--recover")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nSTOP: unresolved security risk"
+        with self.assertRaisesRegex(ValueError, "security"):
+            self.cli("run")
+        self.assertNotIn(("Debugger", True), self.transfers)
+        self.approve("Add totals", "--recover")
+        self.debug_permissions.append(dict(action="edit", resource="*", effect="allow"))
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.cli("run")
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_recovery_stops_for_same_failure_despite_handoff_edits(self):
+        self.approve("Add totals", "--recover")
+        self.failures.update(("M1-D0", "M1-D1", "M1-X1", "M1-X2"))
+        def finish():
+            self.finish()
+            (self.tests.parent / "handoff.md").write_text(str(len(self.jobs)))
+        with patch.object(team, "wait", finish), self.assertRaisesRegex(ValueError, "progress"):
+            self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs].count("Debugger"), 2)
+
+    def test_browser_contract_is_in_implementation_brief(self):
+        self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
+        self.pause_after = "M1-D0"
+        self.cli("run")
+        self.assertIn("tests/recovery.html", self.jobs[0][1])
+        self.assertIn("#output", self.jobs[0][1])
+
+    def test_browser_failure_and_missing_check_are_distinct(self):
+        import browser_check
+        self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
+        with patch("browser_check.run", side_effect=[
+                browser_check.BrowserFailure("FAIL: wrong label", defect=True),
+                browser_check.BrowserFailure("Chrome missing")]), \
+                self.assertRaisesRegex(ValueError, "Chrome missing"):
+            self.cli("run")
+        self.assertIn("wrong label", self.jobs[1][1])
+        self.assertEqual(len(self.jobs), 2)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_debugger_budget_cannot_restart_after_pause(self):
+        self.approve("Add totals", "--recover")
+        self.failures.update(("M1-D0", "M1-D1", "M1-X1"))
+        self.pause_after = "M1-X1"
+        self.cli("run")
+        self.assertTrue(self.debug_permissions)
+        self.cli("resume")
+        with patch.object(team.time, "time", return_value=self.state["roadmap"]["deadline"] + 1), \
+                self.assertRaisesRegex(ValueError, "budget"):
+            self.cli("run")
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_old_diagnostic_id_does_not_block_new_assignment(self):
+        team.save(dict(self.state, tasks={"T-M1-D0": dict(role="Researcher", status="done")}))
+        with self.assertRaises(ValueError):
+            self.approve("Add totals", "--recover")
 
     def test_changed_source_before_review_closes_roadmap(self):
         self.approve("Add totals")

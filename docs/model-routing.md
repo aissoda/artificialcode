@@ -2,7 +2,8 @@
 
 Herdr sets initial models in `.herdr/workspace.json`: Architect and Reviewer
 use GPT-6.2 Sol high, Developer and QA use GPT-6 Luna medium, Researcher uses
-DeepSeek Flash Free low. Change a session's model manually as needed. The
+DeepSeek Flash Free low. Debugger uses GPT-6.3 Astra Fast high on direct
+requests or approved recovery. Change a session's model manually as needed. The
 controller preserves the selection and requires a free OpenCode model for
 Researcher. Use at most two independent workers and briefs under 250 tokens.
 Standalone Build defaults to Luna. The following are general commands;

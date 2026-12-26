@@ -72,7 +72,7 @@ Keep external inputs and dependencies stable throughout the run.
 
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
-revokes Developer access after work stops. A timed-out wait triggers a state
+revokes both writers' access after work stops. A timed-out wait triggers a state
 check. For an active worker without a pending permission, the controller tries
 up to three waits total per worker in that batch. It never resends the prompt.
 `status` and `run` match the original prompt ID to the final assistant message
@@ -83,10 +83,69 @@ stop pending work and run `python3 .herdr/orchestrator.py close` from Verify
 once workers are idle. Also use `close` after interrupted permission changes:
 access may remain active until revocation succeeds. Closing clears local task
 reports; preserve reviewed decisions in the handoff first. If the local
-registry is lost, revoke any old Developer grant in OpenCode before retiring
+registry is lost, revoke any old writer grant in OpenCode before retiring
 the old sessions and closing stale role tabs. Setup checks role names and
 registry entries; it cannot detect a manual session switch inside a tab.
 The `wait` endpoint is experimental in OpenCode V2. Avoid unattended retries.
+
+## Debugger
+
+Bootstrap creates a ninth tab on a new machine. To retain a manually created
+Debugger tab, verify its session ID in OpenCode, its location and idle state.
+Close outstanding work first. Use `python3 .herdr/bootstrap.py --apply
+--adopt-debugger SESSION_ID` once. This switches the selected local Build
+session to the restricted Debugger agent without replacing its model or chat.
+Bootstrap cannot determine which session is visible in a manually switched tab.
+
+Use `/debug`, `/debug-status`, `/debug-project`, `/debug-herdr` and `/recover`
+in Debugger. Run `python3 .herdr/rescue.py status` in Verify for the saved
+checkpoint followed by live checks. The checkpoint prints even if importing
+the controller fails. Check the original worker tab for unconfirmed work.
+`python3 .herdr/rescue.py pause` blocks new work. It leaves active tasks and
+permissions in place. Always confirm revocation after `close`.
+
+Add `--recover` to an approved **roadmap** to enable automatic Debugger use.
+Existing approvals keep their original limits. A third timeout on a lone
+Developer assignment can queue one read-only diagnosis. The run exits; let
+both finish. A repeated check failure or repeated review findings, split
+PASS/FIX or five unsuccessful Developer repairs trigger exclusive Debugger
+edits. STOP, conflicting labels or `EVIDENCE:` require intervention. Allow
+up to five Debugger assignments starting within an hour per milestone. The
+controller stops after two attempts if the latest failure or project snapshot
+has not changed. These are dispatch limits, not process termination timers.
+The latest recovery finding and report stay in the ignored local registry
+even after close; review them before sharing.
+
+`--browser tests/recovery.html` also requires approval. Use a trusted static
+page under `app/tests/` with relative assets. Chrome or Chromium runs in a
+temporary profile against a loopback server with a random path. The page
+must respond to a `#run` click by updating `#output` with one or more
+`PASS: description` lines (1,200 characters total) or `FAIL: reason`.
+The driver injects a script; a restrictive harness CSP may prevent execution.
+Missing tools or output stop the run. This is a host check with network access.
+
+Once the previous process has exited and workers are idle, use
+`python3 .herdr/rescue.py recover` in Verify. This reconciles the original
+turns, restores only a missing Developer grant for an open recovery roadmap
+and runs it. From Debugger, `/recover` only reconciles so the session can
+return to idle before assignment. A deliberate pause requires `resume`.
+For pending permission changes or unknown grants, inspect and use `close`.
+After closure, obtain fresh approval with `--verify-first` for existing work.
+
+For a tool defect outside the app, close all scopes and authorize **one**
+file from Verify. Review the change before executing any modified tool:
+
+```sh
+python3 .herdr/rescue.py tools scripts/doctor.py
+# Ask Debugger to repair that file. Wait until it finishes.
+python3 .herdr/orchestrator.py close
+git diff -- scripts/doctor.py
+python3 scripts/verify.py
+```
+
+Other eligible targets: `.herdr/bootstrap.py`, `.herdr/history.py`.
+The permission controller, rescue script and agent policies require separate
+human-reviewed changes. Debugger cannot authorize its own edits.
 
 ## Share session history
 

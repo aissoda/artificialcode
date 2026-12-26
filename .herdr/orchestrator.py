@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,8 +35,8 @@ def api(method, path, body=None, *, page=False):
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise ValueError(f"OpenCode {method} {path}: {(result.stderr or result.stdout)[:300]}")
-    if method == "patch" and not result.stdout.strip():
-        return None  # session.update returns HTTP 204
+    if (method == "patch" or path.endswith("/agent")) and not result.stdout.strip():
+        return None  # HTTP 204
     response = json.loads(result.stdout)
     return response if page else response["data"]
 
@@ -67,6 +68,27 @@ def validate(state, role):
     return session
 
 
+def adopt_debugger(sid):
+    """Bind an explicitly identified existing tab without replacing its history."""
+    with locked() as state:
+        sessions = state["sessions"]
+        if (not re.fullmatch(r"ses_[A-Za-z0-9]+", sid) or sid in sessions.values()
+                or "Debugger" in sessions or state.get("app") or state.get("pending")
+                or running(state) or sid in api("get", "session/active")):
+            raise ValueError("Need an idle, unregistered Debugger and a closed scope")
+        info = api("get", "session/" + sid)
+        if (info["id"] != sid or info["location"]["directory"] != str(ROOT)
+                or info.get("parentID") or info.get("permissions")
+                or info["agent"] not in ("build", "debugger")):
+            raise ValueError("Check Debugger location, agent and permissions")
+        if info["agent"] == "build":
+            api("post", f"session/{sid}/agent", {"agent": "debugger"})
+        sessions["Debugger"] = sid
+        if validate(state, "Debugger").get("permissions"):
+            raise ValueError("Unexpected Debugger permissions")
+        save(state)
+
+
 def provision(existing=()):
     with locked() as state:
         sessions = state["sessions"]
@@ -84,10 +106,8 @@ def provision(existing=()):
                 sessions[role] = api("post", "session", body)["id"]
                 save(state)
             info = validate(state, role)
-            if role == "Developer":
-                expected = grants(state["app"], role) if state.get("app") else []
-                if info["permissions"] != expected:
-                    raise ValueError("Developer permission mismatch; run orchestrator.py close")
+            if role in ("Developer", "Debugger"):
+                verify_writer(state, role, info)
             print(role, info["model"])
         return sessions
 
@@ -101,7 +121,7 @@ def scope(name):
 
 def grants(name, role):
     rules = []
-    if role == "Developer":
+    if role in ("Developer", "Debugger"):
         # OpenCode matches internal edits relative to the validated session root.
         project = scope(name).relative_to(ROOT).as_posix()
         rules.append(dict(action="edit", resource=project + "/*", effect="allow"))
@@ -160,6 +180,10 @@ def require_current(state):
 
 def gate(state, role):
     active = running(state)
+    if state.get("maintenance") or (role == "Debugger" and state.get("writer") != "Debugger"):
+        raise ValueError("Debugger requires an exclusive recovery assignment")
+    if "Debugger" in active or (role == "Debugger" and active):
+        raise ValueError("Recovery needs idle workers")
     if state.get("pending") or state["paused"] or role in active or len(active) >= 2:
         raise ValueError("Paused or worker capacity reached")
     if role != "Researcher" and not state.get("app"):
@@ -206,7 +230,7 @@ def refresh(state, active):
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
         if "roadmap" in state and task["role"] in ("QA", "Reviewer"):
-            markers = re.findall(r"\b(?:PASS|FIX|STOP)\s*:", evidence, re.IGNORECASE)
+            markers = re.findall(r"\b(?:PASS|FIX|STOP|EVIDENCE)\s*:", evidence, re.IGNORECASE)
             if len(markers) != 1:
                 task.update(status="blocked", report="Missing or conflicting verdict; inspect reply")
                 continue
@@ -214,9 +238,34 @@ def refresh(state, active):
                     stopped=last.get("finish") == "stop")
 
 
-def require_grant(state, session):
-    if session.get("permissions") != grants(state["app"], "Developer"):
-        raise RoadmapBlocked("Developer permission mismatch; stop work and confirm scope closure")
+def verify_writer(state, role, session):
+    expected = []
+    if state.get("app") and state.get("writer", "Developer") == role:
+        expected = grants(state["app"], role)
+    if (session.get("permissions") or []) != expected:
+        raise RoadmapBlocked(f"{role} permission mismatch; stop work and confirm scope closure")
+
+
+def transfer(state, target):
+    """Always revoke first. An interrupted change blocks dispatch until close."""
+    source = state.get("writer", "Developer")
+    if source == target:
+        return
+    if not state["roadmap"].get("recover") or running(state) or state.get("pending"):
+        raise RoadmapBlocked("Recovery unavailable; check scope")
+    for role in (source, target):
+        verify_writer(state, role, validate(state, role))
+    state["pending"] = state["app"]
+    save(state)
+    sessions = state["sessions"]
+    api("patch", "session/" + sessions[source], {"permissions": []})
+    if validate(state, source).get("permissions"):
+        raise RoadmapBlocked("Could not revoke previous writer")
+    api("patch", "session/" + sessions[target], {"permissions": grants(state["app"], target)})
+    state["writer"] = target
+    verify_writer(state, target, validate(state, target))
+    state.pop("pending")
+    # Caller persists the new writer together with the next task or checkpoint.
 
 
 def dispatch(state, args, active):
@@ -230,8 +279,8 @@ def dispatch(state, args, active):
         raise ValueError("Developer is busy")
     if sid in active:
         raise ValueError("Worker busy or awaiting permission")
-    if role == "Developer":
-        require_grant(state, session)
+    if role in ("Developer", "Debugger"):
+        verify_writer(state, role, session)
     if role == "Researcher" and (session["model"]["providerID"] != "opencode"
                                  or not session["model"]["id"].endswith("-free")):
         raise ValueError("Choose a free OpenCode research model before sending")
@@ -241,12 +290,30 @@ def dispatch(state, args, active):
             "Then evidence in <90 words. No delegation.")
     mid = "msg_" + uuid.uuid4().hex
     state["tasks"][key] = dict(role=role, message=mid, status="running")
-    if role == "Developer":
+    if role in ("Developer", "Debugger"):
         state.pop("verification", None)
     save(state)  # Reserve before sending, even if the server response is lost.
     api("post", f"session/{sid}/prompt", dict(id=mid, text=text))
     if "roadmap" not in state:
         print("Queued", key, "for", role, "— now run wait")
+
+
+def timeout_diagnosis(state, key, active):
+    """One advisory per stalled assignment. Never transfer a busy writer's permissions."""
+    sid = state["sessions"]["Debugger"]
+    diagnostic = "T-" + key
+    if (not state.get("roadmap", {}).get("recover") or state.get("pending") or state["paused"]
+            or diagnostic in state["tasks"] or running(state) != ["Developer"]
+            or any(s in active for r, s in state["sessions"].items() if r not in ("Developer", "Architect"))):
+        return
+    verify_writer(state, "Debugger", validate(state, "Debugger"))
+    mid = "msg_" + uuid.uuid4().hex
+    state["tasks"][diagnostic] = dict(role="Debugger", message=mid, status="running")
+    save(state)
+    text = (f"Task {diagnostic}. Three waits timed out on {key}. Perform read-only /debug-herdr "
+            f"diagnosis. No edits or state changes. First line DONE {diagnostic} then cause and "
+            "safe next action in <90 words.")
+    api("post", f"session/{sid}/prompt", dict(id=mid, text=text))
 
 
 def wait():
@@ -280,18 +347,32 @@ def wait():
                 if api("get", f"session/{sid}/permission"):
                     raise ValueError(f"{key} needs permission; inspect the worker tab")
                 if attempt == 2:
-                    raise ValueError(f"{key} still active after three waits; inspect status and resume")
+                    state["incident"] = f"{key} still active after three waits; use /debug-herdr"
+                    save(state)
+                    timeout_diagnosis(state, key, active)
+                    raise ValueError(state["incident"])
 
 
 def approve(state, args, active):
     path = scope(args.app)
     milestones = getattr(args, "milestones", [])
     verify_first = getattr(args, "verify_first", False)
+    recover = getattr(args, "recover", False)
+    browser = getattr(args, "browser", None)
+    if (browser or recover) and not milestones:
+        raise ValueError("Recovery and browser checks require approved milestones")
+    if browser:
+        import browser_check
+        browser_check.validate(browser)
+    if state.get("maintenance") or state["sessions"]["Debugger"] in active:
+        raise ValueError("Finish Debugger work before approval")
+    if recover:
+        verify_writer(state, "Debugger", validate(state, "Debugger"))
     if verify_first and (not milestones or not (path / "app").is_dir() or (path / "app").is_symlink()):
         raise ValueError("--verify-first requires an existing local app and approved milestones")
     if any(not m.strip() or len(m) > 400 for m in milestones):
         raise ValueError("Give each approved milestone 1–400 characters")
-    if milestones and any(re.fullmatch(r"M\d+-[DQV]\d+", k) for k in state["tasks"]):
+    if milestones and any(re.fullmatch(r"(?:T-)?M\d+-[DQVX]\d+", k) for k in state["tasks"]):
         raise ValueError("Close previous tasks before reusing roadmap IDs")
     if running(state) or state.get("app") or state.get("pending") or state["paused"]:
         raise ValueError("Finish and close the previous scope first")
@@ -313,7 +394,8 @@ def approve(state, args, active):
     state.pop("pending")
     state.update(app=args.app, runner=args.runner)
     if milestones:
-        state["roadmap"] = dict(items=milestones, index=0, repairs=0, verify_first=verify_first)
+        state["roadmap"] = dict(items=milestones, index=0, repairs=0, verify_first=verify_first,
+                                recover=recover, browser=browser)
     save(state)
 
 
@@ -327,8 +409,11 @@ def close(state, active):
     state["pending"] = state.get("app") or state.get("pending") or "close"
     save(state)
     api("patch", "session/" + sid, {"permissions": []})
+    if "Debugger" in state["sessions"]:
+        debug = validate(state, "Debugger")
+        api("patch", "session/" + debug["id"], {"permissions": []})
     state["tasks"].clear()
-    for key in ("app", "runner", "verification", "pending", "roadmap"):
+    for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance"):
         state.pop(key, None)
     save(state)
 
@@ -349,7 +434,8 @@ def has_pass(runner, output):
 
 def check(state, active=()):
     if (not state.get("app") or state.get("pending") or state["paused"]
-            or "Developer" in running(state) or state["sessions"]["Developer"] in active):
+            or state.get("maintenance") or any(role in running(state) or state["sessions"][role] in active
+                                              for role in ("Developer", "Debugger"))):
         raise ValueError("Need an approved, stable application")
     path = scope(state["app"]) / "app"
     if path.resolve() != path:
@@ -362,8 +448,6 @@ def check(state, active=()):
     inputs = snapshot(state)
     result = subprocess.run(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", timeout=600)
-    if inputs != snapshot(state):
-        raise RoadmapBlocked("Project changed during verification; inspect and recheck")
     output = result.stdout
     code = result.returncode
     if not code and not has_pass(state["runner"], output):
@@ -377,6 +461,17 @@ def check(state, active=()):
     else:
         detail = " ".join(line.strip() for line in lines if re.search(
             r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
+    browser = state.get("roadmap", {}).get("browser")
+    if browser and not code:
+        import browser_check
+        try:
+            detail += f"; Chrome {browser}: " + browser_check.run(path, browser)
+        except browser_check.BrowserFailure as error:
+            if not error.defect:
+                raise RoadmapBlocked(f"Browser evidence unavailable: {error}") from error
+            code, detail = 1, f"Chrome {browser}: {error}"
+    if inputs != snapshot(state):
+        raise RoadmapBlocked("Project changed during verification; inspect and recheck")
     state["verification"] = {"command": cmd, "exit": code, "detail": detail, "snapshot": inputs}
     save(state)
     if "roadmap" not in state:
@@ -393,14 +488,37 @@ def verdict(key, task):
         if task["status"] == "done" and re.match(r"PASS:\s*\S", evidence):
             return ""
         if header == "BLOCKED " + key and re.match(r"FIX:\s*\S", evidence):
-            return evidence[:210]
-    raise RoadmapBlocked(f"Inspect {key}: {task['report'][:350]}")
+            return evidence
+    raise RoadmapBlocked(f"Inspect {key}: {task['report']}")
+
+
+def debug_repair(state, active, findings, issue):
+    plan = state["roadmap"]
+    number = plan.get("debug_count", 0) + 1
+    now = time.time()
+    if number > 5 or now >= plan.setdefault("deadline", now + 3600):
+        raise RoadmapBlocked(f"Debugger budget exhausted: {findings}")
+    previous = state.get("last_recovery", {})
+    fingerprint = state["verification"]["snapshot"]
+    if number > 2 and (previous.get("snapshot") == fingerprint or previous.get("issue") == issue):
+        raise RoadmapBlocked(f"No measurable Debugger progress: {findings}")
+    milestone = plan["index"] + 1
+    key = f"M{milestone}-X{number}"
+    transfer(state, "Debugger")
+    plan["debug_count"] = number
+    state["last_recovery"] = dict(app=state["app"], task=key, issue=issue,
+                                  findings=findings, snapshot=fingerprint)
+    brief = (f"{state['runner']}: {plan['items'][milestone-1]}. Diagnose root cause; "
+             "fix within scope, test first, update handoff. Change approach if repeated. "
+             f"Evidence only:\n{findings}")
+    dispatch(state, argparse.Namespace(role="Debugger", key=key, brief=brief), active)
+    return "wait"
 
 
 def step(state, active):
     """Perform one recoverable action under lock; never wait with the lock held."""
     plan = state.get("roadmap")
-    if not plan or state.get("pending"):
+    if not plan or state.get("pending") or state.get("maintenance"):
         raise ValueError("Need an approved roadmap and settled permissions")
     if state["paused"]:
         print("Paused; resume then run to continue")
@@ -417,55 +535,80 @@ def step(state, active):
     index, attempt = plan["index"], plan["repairs"]
     milestone = f"M{index+1}"
     criteria = plan["items"][index]
-    dev = f"{milestone}-D{attempt}"
+    debugging = plan.get("debug_count", 0)
+    dev = f"{milestone}-X{debugging}" if debugging else f"{milestone}-D{attempt}"
+    if plan.get("recover"):
+        for role in ("Developer", "Debugger"):
+            verify_writer(state, role, validate(state, role))
 
     def send(role, key, brief):
         dispatch(state, argparse.Namespace(role=role, key=key, brief=brief), active)
 
-    existing = plan.get("verify_first") and index == 0 and attempt == 0
+    existing = plan.get("verify_first") and index == 0 and attempt == 0 and not debugging
+    if debugging and dev not in tasks:
+        raise RoadmapBlocked("Missing recovery assignment")
     if not existing and dev not in tasks:
-        send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.")
+        browser = plan.get("browser")
+        harness = (f" Include app/{browser}; click #run, write PASS: lines or FAIL: reason to #output."
+                   if browser else "")
+        send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.{harness}")
         return "wait"
     context = "Assess existing implementation against the criterion."
     if existing:
-        require_grant(state, validate(state, "Developer"))
+        verify_writer(state, "Developer", validate(state, "Developer"))
     else:
         result = tasks[dev]
         if result["status"] != "done":
             raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
-        if attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
+        if debugging:
+            state["last_recovery"]["report"] = result["report"]
+            if state.get("writer") == "Debugger":
+                transfer(state, "Developer")
+                save(state)
+        elif attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
             raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
-        context = "Developer: " + result["report"].partition("\n")[2][:160]
+        context = result["role"] + ": " + result["report"].partition("\n")[2][:160]
     if "verification" not in state:
         check(state, active)
         return "continue"
     verified = state["verification"]
     require_current(state)
+    disagreement = False
     if verified["exit"]:
         findings = f"Check exit {verified['exit']}: {verified['detail']}"
+        issue = findings.splitlines()[0]
     else:
-        readers = [("QA", f"{milestone}-Q{attempt}"), ("Reviewer", f"{milestone}-V{attempt}")]
+        revision = attempt + debugging
+        readers = [("QA", f"{milestone}-Q{revision}"), ("Reviewer", f"{milestone}-V{revision}")]
         missing = [(role, key) for role, key in readers if key not in tasks]
         if missing:
             for role, key in missing:
                 send(role, key, f"{criteria}. {state['runner']} exit 0: {verified['detail']}. "
                      f"{context}\n"
-                     "Line 2: PASS: evidence, FIX: safe defect, or STOP: human decision. "
-                     "Use BLOCKED for FIX or STOP.")
+                     "Line 2: PASS: proof, FIX: safe defect, EVIDENCE: missing check, or STOP: human decision. "
+                     "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence.")
             return "wait"
-        findings = "\n".join(filter(None, (verdict(k, tasks[k]) for _, k in readers)))
+        defects = [verdict(k, tasks[k]) for _, k in readers]
+        disagreement = bool(defects[0]) != bool(defects[1])
+        findings = "\n".join(f"{role}: {defect}" for (role, _), defect in zip(readers, defects) if defect)
+        issue = findings
         if not findings:
-            print(f"{milestone} passed ({attempt} repairs): {verified['detail']}")
+            print(f"{milestone} passed ({attempt + debugging} repairs): {verified['detail']}")
             for role, key in readers:
                 print(role, tasks[key]["report"].split("\n", 1)[1][:350])
             if index + 1 == len(plan["items"]):
                 close(state, active)
-                print("Approved roadmap complete; Developer access revoked")
+                print("Approved roadmap complete; writer access revoked")
                 return "stop"
-            plan.update(index=index+1, repairs=0)
+            plan.update(index=index+1, repairs=0, debug_count=0)
+            for field in ("deadline", "issue"):
+                plan.pop(field, None)
             state.pop("verification")
             save(state)
             return "continue"
+    if plan.get("recover") and (debugging or disagreement or attempt >= 5 or plan.get("issue") == issue):
+        return debug_repair(state, active, findings, issue)
+    plan["issue"] = issue
     if attempt >= 5:
         raise RoadmapBlocked(f"{milestone} repairs exhausted: {findings}")
     plan["repairs"] += 1
@@ -514,7 +657,9 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("status", "pause", "resume", "close", "check", "wait", "run"):
         sub.add_parser(name)
-    approval = sub.add_parser("approve")
+    approval = sub.add_parser("approve", allow_abbrev=False)
+    approval.add_argument("--recover", action="store_true", help="Allow exclusive Debugger repairs")
+    approval.add_argument("--browser", metavar="tests/PAGE.html", help="Run an approved Chrome harness")
     approval.add_argument("--verify-first", action="store_true",
                           help="Check existing work before assigning milestone one")
     approval.add_argument("app")
@@ -545,13 +690,16 @@ def main():
             state["paused"] = args.action == "pause"
         save(state)
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks")}
+        if "last_recovery" in summary:
+            summary["last_recovery"] = {k: summary["last_recovery"][k] for k in ("app", "task")}
         if "verification" in summary:
             summary["verification"] = {k: v for k, v in summary["verification"].items()
                                        if k != "snapshot"}
         if "roadmap" in state:
             plan = state["roadmap"]
             summary["roadmap"] = dict(milestone=plan["index"]+1, total=len(plan["items"]),
-                                      repairs=plan["repairs"])
+                                       repairs=plan["repairs"], recover=plan.get("recover", False),
+                                       debug_count=plan.get("debug_count", 0), browser=plan.get("browser"))
             if plan.get("verify_first") and plan["index"] == 0 and plan["repairs"] == 0:
                 summary["roadmap"]["verify_first"] = True
             summary["tasks"] = {k: v["status"] for k, v in list(state["tasks"].items())[-3:]}

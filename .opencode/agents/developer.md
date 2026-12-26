@@ -1,5 +1,5 @@
 ---
-description: Sole writer for the Architect-approved application
+description: Primary writer for the Architect-approved application
 mode: all
 model: openai/gpt-6-luna
 ---

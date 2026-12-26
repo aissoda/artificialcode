@@ -4,7 +4,7 @@ import fcntl
 import json
 import subprocess
 from pathlib import Path
-from orchestrator import binary, provision, ROLES
+from orchestrator import adopt_debugger, binary, provision, ROLES
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "Artificialcode"
@@ -37,7 +37,7 @@ def missing(spaces):
     return current, [name for name in TABS if name not in names]
 
 
-def reconcile(apply):
+def reconcile(apply, adopt=None):
     app = binary("herdr-app")
 
     def inspect():
@@ -49,8 +49,12 @@ def reconcile(apply):
     if todo:
         print("Missing tabs:", ", ".join(todo))
     if not apply:
-        print("Preview only. Use --apply to create." if todo else "All eight tabs present")
+        print("Preview only. Use --apply to create." if todo else "All nine tabs present")
         return
+    if adopt:
+        if "Debugger" in todo:
+            raise ValueError("Adoption requires an existing Debugger tab")
+        adopt_debugger(adopt)
     sessions = provision(set(ROLES).difference(todo))
     for name in todo:
         command = (["tab.new", "--space", space["id"], "--name", name] if space else
@@ -70,17 +74,19 @@ def reconcile(apply):
         if name in todo:
             subprocess.run([app, "do", "tab.move", "--id", tab["id"], "--index", str(index)],
                            check=True, stdout=subprocess.DEVNULL)
-    print(f"{NAME}: all eight tabs present ({space['id']})")
+    print(f"{NAME}: all nine tabs present ({space['id']})")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--adopt-debugger", metavar="SESSION_ID",
+                        help="Use the verified idle Build session in the Debugger tab with --apply")
     args = parser.parse_args()
     try:
         with Path(__file__).open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            reconcile(args.apply)
+            reconcile(args.apply, args.adopt_debugger)
     except subprocess.CalledProcessError:
         raise SystemExit("Herdr command failed. Check Desktop is open and preview again.")
     except (OSError, ValueError, KeyError) as error:

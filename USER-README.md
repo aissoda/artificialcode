@@ -2,7 +2,7 @@
 
 This is the practical path from a fresh checkout to an app that is ready for
 your release process. You talk to **Architect** in Herdr. Architect coordinates
-Developer, QA, Reviewer and Researcher through the repository's controller.
+Developer, QA, Reviewer, Researcher and Debugger through the repository's controller.
 
 > **What “shippable” means here:** the approved scope is implemented, checks
 > pass, QA accepts the evidence and review findings are handled. Packaging,
@@ -29,13 +29,14 @@ python3 .herdr/bootstrap.py --apply
 - `bootstrap.py` previews missing tabs. Re-running it with `--apply` creates
   the local OpenCode sessions and adds only the missing tabs.
 
-Open **Herdr → Artificialcode → Architect**. A complete workspace has eight
+Open **Herdr → Artificialcode → Architect**. A complete workspace has nine
 tabs:
 
 | Tab | Default model / mode | Purpose |
 |---|---|---|
-| Architect | GPT-6.2 Sol, high | Your only point of contact; plans and delegates |
-| Developer | GPT-6 Luna, medium | The only worker allowed to edit the approved app |
+| Architect | GPT-6.2 Sol, high | Plans and delegates |
+| Developer | GPT-6 Luna, medium | Implements the approved app |
+| Debugger | GPT-6.3 Astra Fast, high | Diagnoses stalls and takes over approved repairs |
 | Researcher | DeepSeek V4.1 Flash Free, low | Public questions only |
 | Reviewer | GPT-6.2 Sol, high | Independent review of named changes |
 | QA | GPT-6 Luna, medium | Compares requirements with actual check evidence |
@@ -127,13 +128,13 @@ alone while it runs so the reviews match the tested code.
    After a pass, QA checks acceptance evidence and Reviewer independently
    inspects the changes for regressions, security risks and missing tests.
 4. **Developer repairs findings.** The controller combines both reviews into
-   one repair request. Each milestone gets five repairs total, excluding the
+   one repair request. Each milestone gets five Developer repairs, excluding the
    first implementation. After two unsuccessful repairs, Developer must
    reassess the cause and explain a different strategy on the third.
 5. **Two passes advance the roadmap.** Both readers must pass the latest
    checked work. Developer updates `app/docs/handoff.md` during each assignment.
    The last approved milestone ends the run and revokes edit access. A human
-   decision, conflicting verdicts, changed Developer permissions or exhausted
+   decision, malformed verdicts, changed writer permissions or exhausted
    repair budget also ends the run and closes the grant once workers are idle.
    If project files change during checks or review, inspect the changes before
    approving another run. Keep test outputs in temporary storage.
@@ -175,8 +176,8 @@ Before calling the project shippable, confirm that:
   run the app and what remains for a human;
 - you have run the app and checked the user-facing result yourself.
 
-Confirm the roadmap closed, or ask Architect to close a manual scope. `close` revokes Developer's
-edit permission and clears the local task/verification record; it does not
+Confirm the roadmap closed, or ask Architect to close a manual scope. `close` revokes both
+writers' access and clears tasks and checks. It keeps the latest local recovery note and does not
 delete the app or its handoff. If you run it yourself for recovery, use the
 **Verify** shell:
 
@@ -204,6 +205,33 @@ use `python3 scripts/verify.py waktu --release` only when you are ready for
 the additional release and Android-test assembly.
 
 ## Pause, recovery and history
+
+**To automate recovery**, ask Architect to include `--recover` in the approval.
+For an existing web app with a trusted browser harness, a Verify example is:
+
+```sh
+python3 .herdr/orchestrator.py approve my-app node 'Restore saved entries after restart' --verify-first --recover --browser tests/recovery.html
+python3 .herdr/orchestrator.py run
+```
+
+The browser option runs the named page under `app/` after every passing native
+check. It uses a fresh Chrome profile and clicks `#run`. The page must write
+`PASS: description` lines or `FAIL: reason` to `#output`. Missing evidence
+stops for a check. Omit this option for apps without that harness.
+
+With recovery approved, a repeated failure, a split PASS/FIX review or five
+unsuccessful Developer repairs sends the issue to Debugger. The controller
+revokes the previous writer first, then reruns checks and both reviews after
+a fix. Up to five Debugger assignments can start within one hour per milestone;
+unchanged failures stop earlier. Normal model usage applies.
+
+**If Architect stalls**, open **Debugger**. Use `/debug-status` to see active
+workers and permissions, `/debug-herdr` for coordination, `/debug-project` for
+app failures or `/debug` for general diagnosis. `/recover` reconciles an idle
+approved recovery scope. Once Debugger is idle and the previous run has exited,
+use `python3 .herdr/orchestrator.py run` in Verify. To reconcile and continue
+directly from Verify, use `python3 .herdr/rescue.py recover`. See
+[maintenance and recovery](.herdr/README.md#debugger) for interrupted grants.
 
 - To stop starting new work, use `/pause` in Architect (or
   `python3 .herdr/orchestrator.py pause`); `/resume` continues the same
@@ -239,7 +267,7 @@ the additional release and Android-test assembly.
 
 - Checks run directly on your host; this is **not an OS sandbox**. Approve
   only code and providers you trust.
-- Architect, Reviewer, QA and Developer can read repository files they are
+- Architect, Reviewer, QA, Debugger and Developer can read repository files they are
   given access to. Researcher and public questions must never contain private
   source, credentials, paths or secrets.
 - Adding dependencies, destructive changes, credential access, pushes,

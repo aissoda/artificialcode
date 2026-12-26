@@ -17,7 +17,10 @@ Waktu's Android project is `applications/waktu/app/`.
 - In Herdr allow up to two independent workers, otherwise one. Use focused
   briefs and failure excerpts. Use `run` for approved milestones: red checks
   return to Developer; green checks go to QA and Reviewer. Reassess after two
-  repairs, allow five per milestone, then escalate if unresolved.
+  repairs, allow five per milestone, then escalate if unresolved. With explicit
+  `--recover`, Debugger takes exclusive repairs on repeat failures or split
+  PASS/FIX verdicts. Missing evidence requires a check. Direct Herdr diagnosis
+  is available in Debugger; never infer permissions from task reports.
 - Before editing an app, read its `agent/AGENTS.md`, `agent/guardrails.md`
   and `app/README.md`. Keep operating instructions and tools in `agent/`;
   keep code, tests, configuration, assets and product docs in `app/`.
