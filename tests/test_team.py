@@ -1,5 +1,8 @@
 import argparse
 from fnmatch import fnmatchcase
+import json
+import os
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -80,9 +83,118 @@ class Team(unittest.TestCase):
     def test_idle_is_not_success(self):
         task = dict(role="Developer", status="running", message="msg_1")
         self.state["tasks"]["D1"] = task
-        with patch.object(self.team, "api", return_value=[]):
+        with patch.object(self.team, "api", return_value={"data": []}):
             self.team.refresh(self.state, {})
         self.assertIn("Developer", self.team.running(self.state))
+
+    def test_reconcile_original_turn_after_followup(self):
+        task = dict(role="Developer", status="unconfirmed", message="msg_original")
+        self.state["tasks"]["M1-D0"] = task
+        messages = [
+            dict(type="idle"),
+            dict(type="assistant", finish="stop", content=[dict(type="text", text="Handoff")]),
+            dict(type="user", id="msg_followup"),
+            dict(type="idle"),
+            dict(type="assistant", finish="stop", content=[
+                dict(type="text", text="DONE M1-D0\nAdded recovery tests")]),
+            dict(type="assistant", finish="tool-calls", content=[]),
+            dict(type="user", id="msg_original")]
+        with patch.object(self.team, "api", return_value={"data": messages}):
+            self.team.refresh(self.state, {})
+        self.assertEqual(task["status"], "done")
+        self.assertIn("recovery tests", task["report"])
+
+    def test_followup_cannot_supply_missing_or_blocked_result(self):
+        task = dict(role="Developer", message="msg_original")
+        self.state["tasks"]["D1"] = task
+        followup = [dict(type="assistant", finish="stop", content=[
+            dict(type="text", text="DONE D1\nUnrelated reply")]), dict(type="user", id="msg_new")]
+        blocked = dict(type="assistant", finish="stop", content=[
+            dict(type="text", text="BLOCKED D1\nMissing dependency")])
+        for original, expected in [([], "unconfirmed"), ([blocked], "blocked")]:
+            task["status"] = "running"
+            history = followup + original + [dict(type="user", id="msg_original")] + followup
+            with patch.object(self.team, "api", return_value={"data": history}):
+                self.team.refresh(self.state, {})
+            self.assertEqual(task["status"], expected)
+
+    def test_long_turn_crosses_message_page(self):
+        task = dict(role="Developer", status="running", message="msg_original")
+        self.state["tasks"]["D1"] = task
+        pages = [
+            dict(data=[dict(type="assistant", finish="stop", content=[
+                dict(type="text", text="DONE D1\nImplemented")])], cursor={"next": "x+/="}),
+            dict(data=[dict(type="user", id="msg_original")])]
+        with patch.object(self.team, "binary", return_value="opencode"), \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, json.dumps(p)) for p in pages]) as calls:
+            self.team.refresh(self.state, {})
+        self.assertEqual(task["status"], "done")
+        url = calls.call_args.args[0][-1]
+        self.assertIn("cursor=x%2B%2F%3D", url)
+        self.assertNotIn("order=", url)
+
+    def wait_with(self, outcomes, *, active=True, permission=False, paused=False):
+        t = self.team
+        self.state.update(paused=paused, tasks={"D1": dict(
+            role="Developer", message="msg_original", status="running")})
+        def request(method, path, **kwargs):
+            self.assertEqual(method, "get")
+            if path == "session/active":
+                return ["ses_Developer"] if active else []
+            if path == "session/ses_Developer/permission":
+                return [{"id": "req"}] if permission else []
+            self.assertIn("session/ses_Developer/message?", path)
+            return {"data": [
+                dict(type="assistant", finish="stop", content=[
+                    dict(type="text", text="DONE D1\nAdded tests")]),
+                dict(type="user", id="msg_original")]}
+
+        def command(args, **kwargs):
+            self.assertEqual(args[-1], "/api/experimental/session/ses_Developer/wait")
+            outcome = outcomes.pop(0)
+            if outcome == "confirmed":
+                self.state["tasks"]["D1"].update(status="done", report="DONE D1\nAdded tests")
+                t.save(self.state)
+                raise subprocess.TimeoutExpired(args, 600)
+            if outcome == "expired":
+                raise subprocess.TimeoutExpired(args, 600)
+            result = subprocess.CompletedProcess(args, int(bool(outcome)), "", outcome)
+            if kwargs.get("check"):
+                result.check_returncode()
+            return result
+
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder, \
+                patch.object(t, "STATE", Path(folder)/"team.json"), \
+                patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Architect"), \
+                patch.object(t, "binary", return_value="opencode"), \
+                patch.object(t, "api", request), patch.object(subprocess, "run", command):
+            t.save(self.state)
+            t.wait()
+            self.assertFalse(outcomes)
+            return json.loads(t.STATE.read_text())["tasks"]["D1"]
+
+    def test_timeout_retries_only_wait_for_active_worker(self):
+        result = self.wait_with(["[cause]: TimeoutError: The operation timed out.", "expired", ""])
+        self.assertEqual(result["message"], "msg_original")
+        self.assertEqual(result["status"], "running")
+
+    def test_timeout_reconciles_idle_result_without_retry(self):
+        self.assertEqual(self.wait_with(["expired"], active=False)["status"], "done")
+
+    def test_concurrent_confirmation_stops_wait_for_unrelated_activity(self):
+        self.assertEqual(self.wait_with(["confirmed"], permission=True)["status"], "done")
+
+    def test_pause_and_permission_stop_timeout_retry(self):
+        self.wait_with(["expired"], paused=True)
+        with self.assertRaisesRegex(ValueError, "permission"):
+            self.wait_with(["expired"], permission=True)
+
+    def test_wait_limit_and_non_timeout_errors(self):
+        with self.assertRaisesRegex(ValueError, "still active"):
+            self.wait_with(["expired"] * 3)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.wait_with(["Unauthorized"])
 
     def test_existing_tab_requires_registry(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder, \
@@ -116,13 +228,13 @@ class Team(unittest.TestCase):
         messages = [{"type": "assistant", "finish": "stop",
                      "content": [{"type": "text", "text": "DONE Q1\nChecks passed"}]},
                     {"type": "user", "id": "msg_1"}]
-        with patch.object(self.team, "api", return_value=messages):
+        with patch.object(self.team, "api", return_value={"data": messages}):
             self.team.refresh(self.state, {})
         self.assertEqual(task["status"], "done")
         self.assertIn("Checks passed", task["report"])
         task["status"] = "running"
         messages[0]["content"][0]["text"] = "DONE Q1"
-        with patch.object(self.team, "api", return_value=messages):
+        with patch.object(self.team, "api", return_value={"data": messages}):
             self.team.refresh(self.state, {})
         self.assertEqual(task["status"], "blocked")
 

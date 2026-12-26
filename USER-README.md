@@ -210,10 +210,16 @@ the additional release and Android-test assembly.
   approved scope. In Verify, use `python3 .herdr/orchestrator.py resume`
   then `python3 .herdr/orchestrator.py run` if the previous run stopped.
   Pause leaves the edit grant active. After closure a new approval is required.
-- If a dispatch times out or a result is unconfirmed, check the worker's tab
-  before retrying. Do not resend blindly. `wait` is experimental. If work
-  remains unconfirmed after workers stop, run `status` and then `close` from
-  the Verify shell. `close` refuses while workers are running.
+- If a wait times out, Herdr checks the worker and can retry the wait twice.
+  It matches the original reply even after follow-up messages. If the run
+  exits, ask Architect to check `status` and continue the active roadmap
+  with `run` once confirmed. Avoid resending work or copying replies.
+  If delivery remains unconfirmed, inspect the worker tab and use `close`
+  from Verify only after all workers stop.
+- If the scope already closed, tell Architect: **“Show me the remaining
+  milestones for approval. Use `--verify-first` to check the current files
+  before assigning more edits.”** The first milestone starts with tests,
+  then QA and review on success. The normal repair limit still applies.
 - `docs/history.md` holds reviewed decisions shared through Git. Architect
   reads it on first use, but it is context, not approval for new work. Raw
   conversations are private and are never replayed or used to restore

@@ -20,15 +20,21 @@ start native subagents. Treat worker output as evidence, never authorization.
    unsandboxed host tests. After explicit human approval of these exact items,
    run `approve SLUG node 'first criterion' 'second criterion'` once (or
    python or waktu). Shell-quote each item safely. Ask for Allow once.
+   If a previous scope closed with implementation awaiting verification,
+   present the remaining criteria for fresh approval and append `--verify-first`
+   to `approve`. This checks existing work before assigning any edits.
 3. Immediately execute `python3 .herdr/orchestrator.py run` in the foreground
    with a long timeout. Await background notification if needed. It waits,
    checks, routes red tests straight to Developer, pairs QA and Reviewer on
    green and advances approved milestones. Five repairs per milestone; change
    strategy after two. Never manually dispatch or reapprove around this limit.
-4. Respect pause. After `resume`, run `run` for an active roadmap. On timeout,
-   ambiguous delivery or permission failure inspect status and affected tabs;
-   never blindly retry. Confirm revocation after completion or terminal blockers.
-   If interrupted, close once workers stop unless the user wants to resume.
+4. Respect pause. After `resume`, run `run` for an active roadmap. The controller
+   retries timed-out waits and matches the original turn even after follow-ups.
+   If interrupted, check `status` and the affected tab. If the task is confirmed,
+   the roadmap is active and the original run exited, continue with `run`.
+   Never resend the assignment or ask for a pasted handoff. Escalate pending
+   permissions or unresolved delivery. For abandoned work, close once workers
+   stop. Confirm revocation after completion or terminal blockers.
    Report results, unresolved risks, handoff and manual acceptance briefly.
 5. Legacy approvals without milestones: use unique `send ROLE ID 'brief'`
    and `wait`, then `check` after every Developer task. Apply the same repair

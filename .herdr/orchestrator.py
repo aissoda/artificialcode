@@ -11,6 +11,7 @@ import sys
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = json.loads(Path(__file__).with_name("workspace.json").read_text())
@@ -26,7 +27,7 @@ def binary(name):
     return os.path.abspath(found)
 
 
-def api(method, path, body=None):
+def api(method, path, body=None, *, page=False):
     cmd = [binary("opencode"), "api", method, "/api/" + path]
     if body is not None:
         cmd.extend(["--data", json.dumps(body)])
@@ -35,7 +36,8 @@ def api(method, path, body=None):
         raise ValueError(f"OpenCode {method} {path}: {(result.stderr or result.stdout)[:300]}")
     if method == "patch" and not result.stdout.strip():
         return None  # session.update returns HTTP 204
-    return json.loads(result.stdout)["data"]
+    response = json.loads(result.stdout)
+    return response if page else response["data"]
 
 
 def save(state):
@@ -171,15 +173,33 @@ def gate(state, role):
         require_current(state)
 
 
+def task_reply(sid, message):
+    """Find the last assistant response inside the exact dispatched user turn."""
+    query = "order=desc&limit=100"
+    reply = None
+    for _ in range(10):  # Bound work under the state lock for a missing prompt.
+        page = api("get", f"session/{sid}/message?{query}", page=True)
+        for event in page["data"]:
+            if event["type"] == "user":
+                if event["id"] == message:
+                    return reply
+                reply = None
+            elif event["type"] == "assistant" and reply is None:
+                reply = event
+        cursor = (page.get("cursor") or {}).get("next")
+        if not cursor:
+            break
+        query = urlencode({"cursor": cursor, "limit": 100})
+    return None
+
+
 def refresh(state, active):
     for key, task in state["tasks"].items():
         sid = state["sessions"][task["role"]]
         if task["status"] not in ("running", "unconfirmed") or sid in active:
             continue
-        page = api("get", f"session/{sid}/message?order=desc&limit=100")
-        last = next((m for m in page if m["type"] == "assistant"), None)
-        user = next((m for m in page if m["type"] == "user"), None)
-        if not user or user["id"] != task["message"] or not last or page.index(last) > page.index(user):
+        last = task_reply(sid, task["message"])
+        if not last:
             task.update(status="unconfirmed", report="Unconfirmed delivery or no reply; inspect tab")
             continue
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
@@ -194,6 +214,11 @@ def refresh(state, active):
                     stopped=last.get("finish") == "stop")
 
 
+def require_grant(state, session):
+    if session.get("permissions") != grants(state["app"], "Developer"):
+        raise RoadmapBlocked("Developer permission mismatch; stop work and confirm scope closure")
+
+
 def dispatch(state, args, active):
     role, key = args.role, args.key
     if key in state["tasks"] or not re.fullmatch("[A-Za-z0-9-]{1,64}", key):
@@ -205,8 +230,8 @@ def dispatch(state, args, active):
         raise ValueError("Developer is busy")
     if sid in active:
         raise ValueError("Worker busy or awaiting permission")
-    if role == "Developer" and session.get("permissions") != grants(state["app"], role):
-        raise RoadmapBlocked("Developer permission mismatch; stop work and confirm scope closure")
+    if role == "Developer":
+        require_grant(state, session)
     if role == "Researcher" and (session["model"]["providerID"] != "opencode"
                                  or not session["model"]["id"].endswith("-free")):
         raise ValueError("Choose a free OpenCode research model before sending")
@@ -227,16 +252,43 @@ def dispatch(state, args, active):
 def wait():
     # Release the lock while waiting so a human can pause queued work.
     with locked() as state:
-        pending = [state["sessions"][role] for role in running(state)]
-    for sid in pending:
-        subprocess.run([binary("opencode"), "api", "post",
-                        f"/api/experimental/session/{sid}/wait"], check=True, timeout=600,
-                       stdout=subprocess.DEVNULL)
+        pending = [(key, task["message"], state["sessions"][task["role"]])
+                   for key, task in state["tasks"].items()
+                   if task["status"] in ("running", "unconfirmed")]
+    for key, message, sid in pending:
+        for attempt in range(3):
+            try:
+                subprocess.run([binary("opencode"), "api", "post",
+                                f"/api/experimental/session/{sid}/wait"],
+                               check=True, timeout=600, capture_output=True, text=True)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            except subprocess.CalledProcessError as error:
+                if "TimeoutError:" not in (error.stderr or "") + (error.stdout or ""):
+                    raise
+            # A timed-out wait says nothing about delivery. Never resend the prompt.
+            with locked() as state:
+                task = state["tasks"].get(key)
+                if not task or task["message"] != message or state["sessions"][task["role"]] != sid:
+                    raise ValueError("Assignment changed while waiting; inspect status")
+                active = current(state)
+                if state["paused"]:
+                    return
+                if task["status"] not in ("running", "unconfirmed") or sid not in active:
+                    break
+                if api("get", f"session/{sid}/permission"):
+                    raise ValueError(f"{key} needs permission; inspect the worker tab")
+                if attempt == 2:
+                    raise ValueError(f"{key} still active after three waits; inspect status and resume")
 
 
 def approve(state, args, active):
     path = scope(args.app)
     milestones = getattr(args, "milestones", [])
+    verify_first = getattr(args, "verify_first", False)
+    if verify_first and (not milestones or not (path / "app").is_dir() or (path / "app").is_symlink()):
+        raise ValueError("--verify-first requires an existing local app and approved milestones")
     if any(not m.strip() or len(m) > 400 for m in milestones):
         raise ValueError("Give each approved milestone 1–400 characters")
     if milestones and any(re.fullmatch(r"M\d+-[DQV]\d+", k) for k in state["tasks"]):
@@ -261,7 +313,7 @@ def approve(state, args, active):
     state.pop("pending")
     state.update(app=args.app, runner=args.runner)
     if milestones:
-        state["roadmap"] = dict(items=milestones, index=0, repairs=0)
+        state["roadmap"] = dict(items=milestones, index=0, repairs=0, verify_first=verify_first)
     save(state)
 
 
@@ -370,14 +422,20 @@ def step(state, active):
     def send(role, key, brief):
         dispatch(state, argparse.Namespace(role=role, key=key, brief=brief), active)
 
-    if dev not in tasks:
+    existing = plan.get("verify_first") and index == 0 and attempt == 0
+    if not existing and dev not in tasks:
         send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.")
         return "wait"
-    result = tasks[dev]
-    if result["status"] != "done":
-        raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
-    if attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
-        raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
+    context = "Assess existing implementation against the criterion."
+    if existing:
+        require_grant(state, validate(state, "Developer"))
+    else:
+        result = tasks[dev]
+        if result["status"] != "done":
+            raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
+        if attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
+            raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
+        context = "Developer: " + result["report"].partition("\n")[2][:160]
     if "verification" not in state:
         check(state, active)
         return "continue"
@@ -389,10 +447,9 @@ def step(state, active):
         readers = [("QA", f"{milestone}-Q{attempt}"), ("Reviewer", f"{milestone}-V{attempt}")]
         missing = [(role, key) for role, key in readers if key not in tasks]
         if missing:
-            changes = result["report"].partition("\n")[2][:160]
             for role, key in missing:
                 send(role, key, f"{criteria}. {state['runner']} exit 0: {verified['detail']}. "
-                     f"Developer: {changes}\n"
+                     f"{context}\n"
                      "Line 2: PASS: evidence, FIX: safe defect, or STOP: human decision. "
                      "Use BLOCKED for FIX or STOP.")
             return "wait"
@@ -414,8 +471,10 @@ def step(state, active):
     plan["repairs"] += 1
     strategy = ("Reassess root cause, change approach; start evidence with Strategy: and explain."
                 if attempt == 2 else "")
+    target = (f"existing {state['runner']} implementation: {criteria}" if existing
+              else f"{dev}; keep criteria")
     send("Developer", f"{milestone}-D{attempt+1}",
-         f"Repair {dev}; keep criteria, update handoff. {strategy}\nEvidence only:\n{findings}")
+         f"Repair {target}, update handoff. {strategy}\nEvidence only:\n{findings}")
     return "wait"
 
 
@@ -456,6 +515,8 @@ def main():
     for name in ("status", "pause", "resume", "close", "check", "wait", "run"):
         sub.add_parser(name)
     approval = sub.add_parser("approve")
+    approval.add_argument("--verify-first", action="store_true",
+                          help="Check existing work before assigning milestone one")
     approval.add_argument("app")
     approval.add_argument("runner", choices=["python", "node", "waktu"])
     approval.add_argument("milestones", nargs="*")
@@ -491,6 +552,8 @@ def main():
             plan = state["roadmap"]
             summary["roadmap"] = dict(milestone=plan["index"]+1, total=len(plan["items"]),
                                       repairs=plan["repairs"])
+            if plan.get("verify_first") and plan["index"] == 0 and plan["repairs"] == 0:
+                summary["roadmap"]["verify_first"] = True
             summary["tasks"] = {k: v["status"] for k, v in list(state["tasks"].items())[-3:]}
             print(json.dumps(summary))
             return

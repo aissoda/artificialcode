@@ -48,6 +48,18 @@ access active: inspect `status` and the tabs before continuing or closing.
 Use `resume` then `run` after a pause. Without milestone arguments `approve`
 enables manual `send`, `wait` and `check` instead.
 
+If a scope closed after implementation, obtain fresh approval for the remaining
+criteria and append `--verify-first` to `approve` for an existing app:
+
+```sh
+python3 .herdr/orchestrator.py approve my-app python 'Persist entries across restart' 'Total entries by month' --verify-first
+python3 .herdr/orchestrator.py run
+```
+
+This grants the usual scoped access. Milestone one starts with a fresh check
+of the files on disk. Both readers still have to pass; a failed check or `FIX:`
+uses the first repair. Later milestones start with Developer as usual.
+
 The controller checks the Developer grant before each assignment. Python and
 Node need at least one passing test. The controller compares project files
 before and after checks, before dispatching readers and before accepting their
@@ -60,8 +72,13 @@ Keep external inputs and dependencies stable throughout the run.
 
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
-revokes Developer access after work stops. A timeout or unconfirmed result
-requires checking the worker tab. Use `status` after delivery. If unresolved,
+revokes Developer access after work stops. A timed-out wait triggers a state
+check. For an active worker without a pending permission, the controller tries
+up to three waits total per worker in that batch. It never resends the prompt.
+`status` and `run` match the original prompt ID to the final assistant message
+before the next user turn, searching up to ten pages of 100 messages each.
+If interrupted, inspect the worker tab and use `status`. Once confirmed,
+continue an active roadmap with `run` if the previous process exited. If unresolved,
 stop pending work and run `python3 .herdr/orchestrator.py close` from Verify
 once workers are idle. Also use `close` after interrupted permission changes:
 access may remain active until revocation succeeds. Closing clears local task

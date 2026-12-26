@@ -49,7 +49,7 @@ class Roadmap(unittest.TestCase):
             self.assertIn(result, (None, 0), out.getvalue())
             return out.getvalue()
 
-    def api(self, method, path, body=None):
+    def api(self, method, path, body=None, *, page=False):
         if path == "session/active":
             return [self.sessions[r] for r in self.pending]
         sid = path.split("/")[1]
@@ -63,7 +63,7 @@ class Roadmap(unittest.TestCase):
             if role == self.lost:
                 raise TimeoutError
         elif "/message?" in path:
-            return self.messages.get(role, [])
+            return {"data": self.messages.get(role, [])}
         else:
             return dict(id=sid, location=dict(directory=str(team.ROOT)),
                         agent=team.ROLES[role]["agent"], permissions=self.permissions)
@@ -148,8 +148,8 @@ class Roadmap(unittest.TestCase):
     def test_change_between_dispatches_drains_first_reader_before_close(self):
         self.approve("Add totals")
 
-        def change_after_qa(method, path, body=None):
-            result = self.api(method, path, body)
+        def change_after_qa(method, path, body=None, **kwargs):
+            result = self.api(method, path, body, **kwargs)
             if method == "post" and path == "session/ses_QA/prompt":
                 (self.tests.parent / "totals.py").write_text("total = 0")
             return result
@@ -185,6 +185,49 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(self.permissions, [])
         self.assertNotIn("roadmap", self.state)
         self.assertNotIn("verification", self.state)
+
+    def test_verify_existing_work_before_development_then_continue(self):
+        (self.tests / "test_existing.py").write_text(
+            "import unittest\nclass Tests(unittest.TestCase):\n    def test_ok(self): pass\n")
+        self.approve("Existing totals", "Export CSV", "--verify-first")
+        self.assertTrue(json.loads(self.cli("status"))["roadmap"]["verify_first"])
+        self.assertIn("M1 passed (0 repairs)", self.cli("run"))
+        self.assertEqual([r for r, _ in self.jobs], ["QA", "Reviewer", "Developer", "QA", "Reviewer"])
+        for _, brief in self.jobs[:2]:
+            self.assertIn("Ran 1 test", brief)
+            self.assertIn("Existing totals", brief)
+            self.assertNotIn("Developer:", brief)
+        self.assertIn("Export CSV", self.jobs[2][1])
+        self.assertFalse(self.permissions)
+
+    def test_verify_existing_failure_sends_criteria_to_first_repair(self):
+        (self.tests / "test_total.py").write_text(
+            "import unittest\nclass Tests(unittest.TestCase):\n"
+            "    def test_total(self): self.fail('rounding mismatch')\n")
+        self.approve("Existing totals", "--verify-first")
+        self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "QA", "Reviewer"])
+        brief = self.jobs[0][1]
+        self.assertIn("Task M1-D1", brief)
+        self.assertIn("Existing totals", brief)
+        self.assertIn("rounding mismatch", brief)
+        self.assertNotIn("Repair M1-D0", brief)
+
+    def test_verify_first_requires_existing_project_and_criteria(self):
+        for args in [("demo", "python"), ("missing", "python", "Existing totals")]:
+            with self.assertRaisesRegex(ValueError, "verify-first"):
+                self.cli("approve", *args, "--verify-first")
+            self.assertFalse(self.permissions)
+            self.assertNotIn("app", self.state)
+
+    def test_verify_first_checks_grant_before_host_tests(self):
+        self.approve("Existing totals", "--verify-first")
+        self.permissions.append(dict(action="edit", resource="*", effect="allow"))
+        with patch.object(team, "check", side_effect=AssertionError("ran host tests")), \
+                self.assertRaisesRegex(ValueError, "permission mismatch"):
+            self.cli("run")
+        self.assertFalse(self.jobs)
+        self.assertFalse(self.permissions)
 
     @patch("builtins.print")
     def test_python_needs_an_executed_pass(self, _print):
@@ -324,8 +367,8 @@ class Roadmap(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.cli("run")
         self.messages["Reviewer"] = []
-        with patch.object(team, "api", side_effect=lambda m, p, b=None:
-                          [] if p == "session/active" else self.api(m, p, b)):
+        with patch.object(team, "api", side_effect=lambda m, p, b=None, **kw:
+                          [] if p == "session/active" else self.api(m, p, b, **kw)):
             with self.assertRaisesRegex(ValueError, "nconfirmed"):
                 self.cli("run")
         self.assertEqual(len(self.jobs), 3)
