@@ -27,6 +27,48 @@ def validate(name):
         raise ValueError("Expected tests/PAGE.html relative to app/")
 
 
+# Observe completion of the harness's direct click handler, including a returned
+# promise. A DOM observer alone also sees unrelated initialization messages.
+DRIVER = b"""<script>
+(() => {
+  const proto = HTMLButtonElement.prototype;
+  const add = proto.addEventListener;
+  let running = false;
+  const calls = [];
+  function track(fn) {
+    return function(event) {
+      if (!running || this.id !== 'run') return fn.call(this, event);
+      try {
+        const result = fn.call(this, event);
+        calls.push(Promise.resolve(result));
+        return result;
+      } catch (error) {
+        calls.push(Promise.reject(error));
+      }
+    };
+  }
+  proto.addEventListener = function(type, fn, options) {
+    if (type === 'click' && this.id === 'run' && typeof fn === 'function') fn = track(fn);
+    return add.call(this, type, fn, options);
+  };
+  window.addEventListener('load', async () => {
+    delete proto.addEventListener;
+    const button = document.querySelector('button#run:enabled');
+    const out = document.querySelector('#output');
+    if (!button || !out) return;
+    if (button.onclick) button.onclick = track(button.onclick);
+    out.textContent = '';
+    running = true;
+    button.click();
+    running = false;
+    if (calls.length !== 1) return;
+    await calls[0];
+    document.documentElement.setAttribute('data-result-TOKEN', encodeURIComponent(out.textContent.trim()));
+  }, {once:true});
+})();
+</script>"""
+
+
 def handler(root, page, token):
     prefix = "/" + token + "/"
 
@@ -46,18 +88,8 @@ def handler(root, page, token):
                 return self.send_error(404)
             data = path.read_bytes()
             if name == page:
-                # Record only the final output element, never text from scripts or the app.
-                data += ("""<script>
-                window.addEventListener('load', () => {
-                  const out = document.querySelector('#output');
-                  if (!out) return;
-                  const record = () => document.documentElement.setAttribute(
-                    'data-result-TOKEN', encodeURIComponent(out.textContent.trim()));
-                  new MutationObserver(record).observe(out, {childList:true, subtree:true, characterData:true});
-                  const button = document.querySelector('#run');
-                  if (button) button.click();
-                });
-                </script>""".replace("TOKEN", token)).encode()
+                data = re.sub(rb"(?i)(?=<script\b)", lambda _: DRIVER.replace(b"TOKEN", token.encode()),
+                              data, count=1)
             self.send_response(200)
             self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))

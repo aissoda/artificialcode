@@ -96,6 +96,11 @@ Close outstanding work first. Use `python3 .herdr/bootstrap.py --apply
 --adopt-debugger SESSION_ID` once. This switches the selected local Build
 session to the restricted Debugger agent without replacing its model or chat.
 Bootstrap cannot determine which session is visible in a manually switched tab.
+If upgrading a five-session registry with an interrupted grant, first use
+`python3 .herdr/orchestrator.py close` in Verify. This is the only supported
+controller action before adding the sixth session. On partial revocation,
+restore the indicated session identity or connection and retry `close`.
+An unresolved revocation keeps further dispatch blocked.
 
 Use `/debug`, `/debug-status`, `/debug-project`, `/debug-herdr` and `/recover`
 in Debugger. Run `python3 .herdr/rescue.py status` in Verify for the saved
@@ -107,19 +112,23 @@ permissions in place. Always confirm revocation after `close`.
 Add `--recover` to an approved **roadmap** to enable automatic Debugger use.
 Existing approvals keep their original limits. A third timeout on a lone
 Developer assignment can queue one read-only diagnosis. The run exits; let
-both finish. A repeated check failure or repeated review findings, split
+both finish. Resuming requires a `DONE` diagnosis with a `PASS:` explanation.
+A repeated check failure or repeated review findings, split
 PASS/FIX or five unsuccessful Developer repairs trigger exclusive Debugger
 edits. STOP, conflicting labels or `EVIDENCE:` require intervention. Allow
 up to five Debugger assignments starting within an hour per milestone. The
-controller stops after two attempts if the latest failure or project snapshot
-has not changed. These are dispatch limits, not process termination timers.
+controller stops after two attempts if the latest failure or implementation
+has not changed. Markdown and `docs/` edits alone do not count as progress.
+These limits apply when starting assignments; they do not kill running processes.
 The latest recovery finding and report stay in the ignored local registry
 even after close; review them before sharing.
 
 `--browser tests/recovery.html` also requires approval. Use a trusted static
 page under `app/tests/` with relative assets. Chrome or Chromium runs in a
 temporary profile against a loopback server with a random path. The page
-must respond to a `#run` click by updating `#output` with one or more
+must use one direct click handler on an enabled `button#run`, via `onclick`
+or `addEventListener`. Update `#output` before returning or resolving the
+handler's promise. Use one or more
 `PASS: description` lines (1,200 characters total) or `FAIL: reason`.
 The driver injects a script; a restrictive harness CSP may prevent execution.
 Missing tools or output stop the run. This is a host check with network access.

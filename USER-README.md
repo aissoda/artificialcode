@@ -140,7 +140,8 @@ alone while it runs so the reviews match the tested code.
    approving another run. Keep test outputs in temporary storage.
 
 For web apps, include browser tests in the approved native suite using
-available tools. `run` does not install or launch a browser on its own.
+available tools. `run` launches an installed Chrome or Chromium for an
+explicitly approved `--browser` check. It never installs a browser.
 Ask for browser evidence and check any remaining flows manually.
 
 **Manual mode only:** omitting milestones from `approve` keeps the older
@@ -215,7 +216,9 @@ python3 .herdr/orchestrator.py run
 ```
 
 The browser option runs the named page under `app/` after every passing native
-check. It uses a fresh Chrome profile and clicks `#run`. The page must write
+check. It uses a fresh Chrome profile and clicks an enabled `button#run`.
+Use one direct click handler that completes synchronously or returns a
+promise for the whole check. Before the handler finishes, write
 `PASS: description` lines or `FAIL: reason` to `#output`. Missing evidence
 stops for a check. Omit this option for apps without that harness.
 

@@ -87,3 +87,21 @@ class Recovery(unittest.TestCase):
             else:
                 with self.assertRaises(browser.BrowserFailure):
                     browser.run(self.root, "tests/page.html")
+
+    def test_browser_requires_click_and_completed_handler(self):
+        import browser_check as browser
+        if not browser.chrome():
+            self.skipTest("Chrome unavailable")
+        (self.root / "tests").mkdir()
+        page = self.root / "tests/page.html"
+        for control in ("", "<button disabled id=run>go</button>", "<button id=run>go</button>"):
+            page.write_text(control + '<pre id=output></pre><script>'
+                            'setTimeout(()=>output.textContent="PASS: initialization", 20)</script>')
+            with self.subTest(control=control), self.assertRaises(browser.BrowserFailure):
+                browser.run(self.root, "tests/page.html")
+        page.write_text('<button id=run>go</button><pre id=output></pre><script type=module>'
+                        'document.querySelector("#run").addEventListener("click", async () => {'
+                        'await new Promise(resolve=>setTimeout(resolve, 10));'
+                        'document.querySelector("#output").textContent="PASS: async check";'
+                        '});</script>')
+        self.assertEqual(browser.run(self.root, "tests/page.html"), "PASS: async check")

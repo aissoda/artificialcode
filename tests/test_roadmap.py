@@ -74,7 +74,8 @@ class Roadmap(unittest.TestCase):
         else:
             return dict(id=sid, location=dict(directory=str(team.ROOT)),
                         agent=team.ROLES[role]["agent"],
-                        permissions=self.debug_permissions if role == "Debugger" else self.permissions)
+                        permissions={"Debugger": self.debug_permissions,
+                                     "Developer": self.permissions}.get(role, []))
 
     @property
     def pending(self):
@@ -102,7 +103,8 @@ class Roadmap(unittest.TestCase):
                 evidence = "PASS: totals covered"
             text = self.replies.get(key, f"DONE {key}\n{evidence}")
             self.messages[role] = [
-                dict(type="assistant", finish="stop", content=[dict(type="text", text=text)]),
+                dict(type="assistant", finish="stop", agent=team.ROLES[role]["agent"],
+                     content=[dict(type="text", text=text)]),
                 dict(type="user", id=task["message"])]
             if key == self.pause_after:
                 team.save(dict(self.state, paused=True))
@@ -168,6 +170,122 @@ class Roadmap(unittest.TestCase):
         self.approve()
         with self.assertRaises(ValueError):
             self.cli("send", "Debugger", "D1", "unscheduled edit")
+
+    def test_pre_upgrade_pending_registry_can_only_close(self):
+        self.sessions.pop("Debugger")
+        self.permissions = team.grants("demo", "Developer")
+        team.save(dict(self.state, sessions=self.sessions, pending="demo"))
+        with self.assertRaisesRegex(ValueError, "bootstrap"):
+            self.cli("resume")
+        self.cli("close")
+        self.assertFalse(self.permissions)
+        self.assertNotIn("pending", self.state)
+
+    def test_close_revokes_other_writer_despite_identity_drift(self):
+        self.debug_permissions = team.grants("demo", "Debugger")
+        team.save(dict(self.state, app="demo", runner="python", writer="Debugger"))
+        def changed(method, path, *args, **kwargs):
+            info = self.api(method, path, *args, **kwargs)
+            if path == "session/ses_Developer":
+                info["agent"] = "build"
+            return info
+        with patch.object(team, "api", changed), self.assertRaisesRegex(ValueError, "Developer"):
+            self.cli("close")
+        self.assertFalse(self.debug_permissions)
+        self.assertTrue(self.state["pending"])
+        self.cli("close")
+        self.assertNotIn("pending", self.state)
+
+    def test_close_checks_actual_revocation(self):
+        self.approve("Add totals")
+        def ignored(method, path, *args, **kwargs):
+            if method != "patch":
+                return self.api(method, path, *args, **kwargs)
+        with patch.object(team, "api", ignored), self.assertRaisesRegex(ValueError, "Developer"):
+            self.cli("close")
+        self.assertTrue(self.state["pending"])
+
+    def test_approval_refuses_stale_grants_even_without_recovery(self):
+        for rules in (self.debug_permissions, self.permissions):
+            rules.extend(team.grants("demo", "Developer"))
+            for args in ((), ("Add totals",)):
+                with self.assertRaisesRegex(ValueError, "permission mismatch"):
+                    self.approve(*args)
+            rules.clear()
+        self.assertFalse(self.transfers)
+
+    def test_recheck_inspector_identity_and_grants_before_advancing(self):
+        for change in (dict(agent="build"), dict(permissions=[{"effect":"allow"}])):
+            self.approve("Add totals")
+            self.pause_after = "M1-V0"
+            self.cli("run")
+            self.cli("resume")
+            def changed(method, path, *args, **kwargs):
+                info = self.api(method, path, *args, **kwargs)
+                if path == "session/ses_QA":
+                    info.update(change)
+                return info
+            with patch.object(team, "api", changed), self.assertRaisesRegex(ValueError, "QA"):
+                self.cli("run")
+            self.assertFalse(self.permissions)
+
+    def test_switched_agent_reply_cannot_pass_after_switching_back(self):
+        self.approve("Add totals")
+        def finish():
+            self.finish()
+            if "Reviewer" in self.messages:
+                self.messages["Reviewer"][0]["agent"] = "build"
+        with patch.object(team, "wait", finish), self.assertRaisesRegex(ValueError, "M1-V0"):
+            self.cli("run")
+        self.assertFalse(self.permissions)
+
+    def test_grant_drift_during_manual_scope_blocks_developer(self):
+        self.approve()
+        self.debug_permissions.append(dict(action="edit", resource="*", effect="allow"))
+        with self.assertRaisesRegex(ValueError, "Debugger"):
+            self.cli("send", "Developer", "D1", "Add totals")
+        self.assertFalse(self.jobs)
+
+    def test_safe_diagnosis_resumes_without_duplicate_implementation(self):
+        self.approve("Add totals", "--recover")
+        self.pause_after = "M1-D0"
+        self.cli("run")
+        state = self.state
+        state["tasks"]["T-M1-D0"] = dict(role="Debugger", status="done", stopped=True,
+                                          report="DONE T-M1-D0\nPASS: wait expired, reply confirmed")
+        team.save(state)
+        self.cli("resume")
+        self.assertIn("M1 passed", self.cli("run"))
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer"])
+
+    def test_failed_or_ambiguous_timeout_diagnosis_stops_before_checks(self):
+        for report in ("BLOCKED T-M1-D0\nunsafe", "DONE T-M1-D0\nSTOP: data loss",
+                       "DONE T-M1-D0\nuncertain"):
+            self.approve("Add totals", "--recover")
+            self.pause_after = "M1-D0"
+            self.cli("run")
+            state = self.state
+            state["tasks"]["T-M1-D0"] = dict(role="Debugger", status="blocked" if
+                report.startswith("BLOCKED") else "done", report=report, stopped=True)
+            team.save(state)
+            self.cli("resume")
+            with patch.object(team, "check", side_effect=AssertionError("unsafe host check")), \
+                    self.assertRaisesRegex(ValueError, "T-M1-D0"):
+                self.cli("run")
+            self.assertFalse(self.permissions)
+
+    def test_paraphrased_defects_with_handoff_only_edits_stop(self):
+        self.approve("Add totals", "--recover")
+        for i, defect in enumerate(("wrong sum", "addition is wrong", "incorrect amount")):
+            self.replies[f"M1-Q{i}"] = f"BLOCKED M1-Q{i}\nFIX: {defect}"
+        def finish():
+            writing = "Debugger" in self.pending
+            self.finish()
+            if writing:
+                (self.tests.parent / "handoff.md").write_text(str(len(self.jobs)))
+        with patch.object(team, "wait", finish), self.assertRaisesRegex(ValueError, "progress"):
+            self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs].count("Debugger"), 2)
 
     def test_browser_evidence_goes_to_both_readers(self):
         self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")

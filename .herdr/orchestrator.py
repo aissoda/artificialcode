@@ -139,7 +139,7 @@ class RoadmapBlocked(ValueError):
     """A terminal outcome that requires intervention."""
 
 
-def snapshot(state):
+def snapshot(state, *, implementation_only=False):
     """Fingerprint project inputs, including untracked files in newly created apps."""
     root = scope(state["app"])
     ignored = {".git", "__pycache__", "node_modules", ".venv"}
@@ -149,6 +149,8 @@ def snapshot(state):
 
     def visit(directory):
         for path in sorted(directory.iterdir()):
+            if implementation_only and (path.suffix.lower() == ".md" or path.name == "docs"):
+                continue
             if path.is_symlink():
                 content = os.readlink(path)
             elif path.is_dir():
@@ -226,10 +228,13 @@ def refresh(state, active):
         if not last:
             task.update(status="unconfirmed", report="Unconfirmed delivery or no reply; inspect tab")
             continue
+        if "roadmap" in state and last.get("agent") != ROLES[task["role"]]["agent"]:
+            task.update(status="blocked", stopped=False, report="Unexpected or missing reply agent")
+            continue
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
-        if "roadmap" in state and task["role"] in ("QA", "Reviewer"):
+        if "roadmap" in state and (task["role"] in ("QA", "Reviewer") or key.startswith("T-M")):
             markers = re.findall(r"\b(?:PASS|FIX|STOP|EVIDENCE)\s*:", evidence, re.IGNORECASE)
             if len(markers) != 1:
                 task.update(status="blocked", report="Missing or conflicting verdict; inspect reply")
@@ -244,6 +249,16 @@ def verify_writer(state, role, session):
         expected = grants(state["app"], role)
     if (session.get("permissions") or []) != expected:
         raise RoadmapBlocked(f"{role} permission mismatch; stop work and confirm scope closure")
+
+
+def inspect_session(state, role):
+    try:
+        session = validate(state, role)
+    except ValueError as error:
+        raise RoadmapBlocked(f"Cannot verify {role}: {error}") from error
+    if session.get("permissions"):
+        raise RoadmapBlocked(f"Unexpected {role} permissions; inspect the session")
+    return session
 
 
 def transfer(state, target):
@@ -273,7 +288,8 @@ def dispatch(state, args, active):
     if key in state["tasks"] or not re.fullmatch("[A-Za-z0-9-]{1,64}", key):
         raise ValueError("Use a new alphanumeric task ID; hyphens allowed")
     gate(state, role)
-    session = validate(state, role)
+    session = (inspect_session(state, role) if role in ("QA", "Reviewer")
+               else validate(state, role))
     sid = session["id"]
     if role != "Researcher" and state["sessions"]["Developer"] in active:
         raise ValueError("Developer is busy")
@@ -281,6 +297,8 @@ def dispatch(state, args, active):
         raise ValueError("Worker busy or awaiting permission")
     if role in ("Developer", "Debugger"):
         verify_writer(state, role, session)
+        other = "Debugger" if role == "Developer" else "Developer"
+        verify_writer(state, other, validate(state, other))
     if role == "Researcher" and (session["model"]["providerID"] != "opencode"
                                  or not session["model"]["id"].endswith("-free")):
         raise ValueError("Choose a free OpenCode research model before sending")
@@ -311,8 +329,9 @@ def timeout_diagnosis(state, key, active):
     state["tasks"][diagnostic] = dict(role="Debugger", message=mid, status="running")
     save(state)
     text = (f"Task {diagnostic}. Three waits timed out on {key}. Perform read-only /debug-herdr "
-            f"diagnosis. No edits or state changes. First line DONE {diagnostic} then cause and "
-            "safe next action in <90 words.")
+            f"diagnosis. No edits or state changes. Only if safe to continue: DONE {diagnostic} "
+            f"then PASS: cause and safe next action. Otherwise BLOCKED {diagnostic} then STOP: "
+            "risk or uncertainty. <90 words.")
     api("post", f"session/{sid}/prompt", dict(id=mid, text=text))
 
 
@@ -366,8 +385,6 @@ def approve(state, args, active):
         browser_check.validate(browser)
     if state.get("maintenance") or state["sessions"]["Debugger"] in active:
         raise ValueError("Finish Debugger work before approval")
-    if recover:
-        verify_writer(state, "Debugger", validate(state, "Debugger"))
     if verify_first and (not milestones or not (path / "app").is_dir() or (path / "app").is_symlink()):
         raise ValueError("--verify-first requires an existing local app and approved milestones")
     if any(not m.strip() or len(m) > 400 for m in milestones):
@@ -378,7 +395,10 @@ def approve(state, args, active):
         raise ValueError("Finish and close the previous scope first")
     if (args.app == "waktu") != (args.runner == "waktu"):
         raise ValueError("Use the native Waktu runner only for waktu")
-    sid = validate(state, "Developer")["id"]
+    verify_writer(state, "Debugger", validate(state, "Debugger"))
+    developer = validate(state, "Developer")
+    verify_writer(state, "Developer", developer)
+    sid = developer["id"]
     if sid in active:
         raise ValueError("Developer is busy")
     if not path.exists():
@@ -400,7 +420,6 @@ def approve(state, args, active):
 
 
 def close(state, active):
-    sid = validate(state, "Developer")["id"]
     if any(t["status"] == "running" for t in state["tasks"].values()) or any(
             worker in active for role, worker in state["sessions"].items() if role != "Architect"):
         raise ValueError("Workers still running")
@@ -408,10 +427,19 @@ def close(state, active):
         raise ValueError("Inspect unconfirmed work and close from Verify once all workers have stopped")
     state["pending"] = state.get("app") or state.get("pending") or "close"
     save(state)
-    api("patch", "session/" + sid, {"permissions": []})
-    if "Debugger" in state["sessions"]:
-        debug = validate(state, "Debugger")
-        api("patch", "session/" + debug["id"], {"permissions": []})
+    unresolved = []
+    for role in ("Developer", "Debugger"):
+        if role not in state["sessions"]:  # Pre-Debugger registry.
+            continue
+        try:
+            sid = validate(state, role)["id"]
+            api("patch", "session/" + sid, {"permissions": []})
+            if validate(state, role).get("permissions"):
+                raise ValueError("grant remains active")
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+            unresolved.append(f"{role}: {error}")
+    if unresolved:
+        raise ValueError("Revocation pending; inspect and retry close: " + "; ".join(unresolved))
     state["tasks"].clear()
     for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance"):
         state.pop(key, None)
@@ -499,7 +527,7 @@ def debug_repair(state, active, findings, issue):
     if number > 5 or now >= plan.setdefault("deadline", now + 3600):
         raise RoadmapBlocked(f"Debugger budget exhausted: {findings}")
     previous = state.get("last_recovery", {})
-    fingerprint = state["verification"]["snapshot"]
+    fingerprint = snapshot(state, implementation_only=True)
     if number > 2 and (previous.get("snapshot") == fingerprint or previous.get("issue") == issue):
         raise RoadmapBlocked(f"No measurable Debugger progress: {findings}")
     milestone = plan["index"] + 1
@@ -537,9 +565,15 @@ def step(state, active):
     criteria = plan["items"][index]
     debugging = plan.get("debug_count", 0)
     dev = f"{milestone}-X{debugging}" if debugging else f"{milestone}-D{attempt}"
-    if plan.get("recover"):
-        for role in ("Developer", "Debugger"):
-            verify_writer(state, role, validate(state, role))
+    for role in ("Developer", "Debugger"):
+        verify_writer(state, role, validate(state, role))
+    diagnostic = "T-" + dev
+    if diagnostic in tasks:
+        advisory = tasks[diagnostic]
+        if (advisory["role"] != "Debugger" or advisory["status"] != "done"
+                or verdict(diagnostic, advisory)):
+            raise RoadmapBlocked(f"Inspect {diagnostic}: {advisory['report']}")
+        state.pop("incident", None)
 
     def send(role, key, brief):
         dispatch(state, argparse.Namespace(role=role, key=key, brief=brief), active)
@@ -554,9 +588,7 @@ def step(state, active):
         send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.{harness}")
         return "wait"
     context = "Assess existing implementation against the criterion."
-    if existing:
-        verify_writer(state, "Developer", validate(state, "Developer"))
-    else:
+    if not existing:
         result = tasks[dev]
         if result["status"] != "done":
             raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
@@ -588,6 +620,10 @@ def step(state, active):
                      "Line 2: PASS: proof, FIX: safe defect, EVIDENCE: missing check, or STOP: human decision. "
                      "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence.")
             return "wait"
+        for role, key in readers:
+            if tasks[key]["role"] != role:
+                raise RoadmapBlocked(f"Unexpected role for {key}")
+            inspect_session(state, role)
         defects = [verdict(k, tasks[k]) for _, k in readers]
         disagreement = bool(defects[0]) != bool(defects[1])
         findings = "\n".join(f"{role}: {defect}" for (role, _), defect in zip(readers, defects) if defect)
@@ -621,8 +657,9 @@ def step(state, active):
     return "wait"
 
 
-def current(state):
-    if set(state["sessions"]) != set(ROLES):
+def current(state, *, closing=False):
+    registered = set(state["sessions"])
+    if registered != set(ROLES) and not (closing and registered == set(ROLES) - {"Debugger"}):
         raise ValueError("Run bootstrap --apply first")
     if os.getenv("OPENCODE_SESSION_ID") not in (None, state["sessions"]["Architect"]):
         raise ValueError("Use the registered Architect session or a local shell")
@@ -675,7 +712,7 @@ def main():
     if args.action == "wait":
         wait()
     with locked() as state:
-        active = current(state)
+        active = current(state, closing=args.action == "close")
         if "roadmap" in state and args.action in ("send", "check"):
             raise ValueError("Use run for the approved roadmap")
         if args.action == "send":

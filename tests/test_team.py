@@ -267,10 +267,13 @@ class Team(unittest.TestCase):
             statefile = root / "team.json"
             args = argparse.Namespace(app="demo", runner="python", role="Developer",
                                       key="D1", brief="Add a test")
+            sessions = {r: dict(id=sid, permissions=[]) for r, sid in self.state["sessions"].items()}
+            def update(method, path, body):
+                if method == "patch":
+                    sessions[path.split("_")[-1]].update(body)
             with patch.object(t, "ROOT", root), patch.object(t, "STATE", statefile), \
-                    patch.object(t, "validate", return_value={
-                        "id":"ses_Developer", "permissions": t.grants("demo", "Developer")}), \
-                    patch.object(t, "api") as api:
+                    patch.object(t, "validate", side_effect=lambda state, role: sessions[role]), \
+                    patch.object(t, "api", side_effect=update) as api:
                 t.approve(self.state, args, {})
                 self.assertEqual(self.state["app"], "demo")
                 self.assertTrue(api.call_args.args[-1]["permissions"])
