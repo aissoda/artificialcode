@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.waktu.app.R
 import com.waktu.app.alarm.AlarmSettings
@@ -103,10 +104,12 @@ internal fun AzanHomeContent(
     onSaveAlarm: (Prayer, ReminderOptions) -> Unit,
     onPreviewAlarm: (Prayer, ReminderOptions) -> Unit,
     modifier: Modifier = Modifier,
+    bottomPadding: Dp = 0.dp,
 ) {
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
+            .padding(bottom = bottomPadding)
             .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -531,6 +534,7 @@ private fun PrayerTimesPanel(
                 alarmState = alarmState,
                 onSelectAudio = { uri -> onSelectAudio(prayer, uri) },
                 onLead = { minutes -> onSetLead(prayer, minutes) },
+                onSaveAlarm = { options -> onSaveAlarm(prayer, options); editingPrayer = null },
                 onDismiss = { editingPrayer = null },
             )
         } else {
@@ -664,7 +668,8 @@ private fun TimeRow(
             }
             Text(
                 text = formatTime(time),
-                style = MaterialTheme.typography.titleLarge,
+                fontSize = WaktuType.time,
+                lineHeight = 21.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -693,8 +698,8 @@ private fun TimeRow(
                     )
                     Text(
                         text = formatTime(time),
-                         fontSize = WaktuType.tab,
-                         lineHeight = 21.sp,
+                        fontSize = WaktuType.time,
+                        lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -720,8 +725,8 @@ private fun TimeRow(
                 )
                 Text(
                     text = formatTime(time),
-                     fontSize = WaktuType.tab,
-                     lineHeight = 21.sp,
+                    fontSize = WaktuType.time,
+                    lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 TimeRowControls(
@@ -1026,11 +1031,15 @@ private fun AlarmOptionsDialog(
     alarmState: AlarmSettingsUiState,
     onSelectAudio: (Uri) -> Unit,
     onLead: (Int) -> Unit,
+    onSaveAlarm: (ReminderOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val prayerLabel = stringResource(prayer.labelRes)
     val audio = alarmState.audioFor(prayer)
     val lead = alarmState.settings.leadOf(prayer)
+    var volume by rememberSaveable(prayer) {
+        mutableIntStateOf(alarmState.settings.options(prayer).volume)
+    }
     var showLeads by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(onSelectAudio)
@@ -1108,11 +1117,29 @@ private fun AlarmOptionsDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val volumeLabel = stringResource(R.string.alarm_volume, volume)
+                Text(volumeLabel, style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = volume.toFloat(),
+                    onValueChange = { volume = it.toInt() },
+                    valueRange = 0f..100f,
+                    steps = 99,
+                    modifier = Modifier.semantics { contentDescription = volumeLabel },
+                )
             }
         },
         confirmButton = {
+            Button(
+                onClick = {
+                    onSaveAlarm(alarmState.settings.options(prayer).copy(volume = volume))
+                },
+            ) {
+                Text(stringResource(R.string.place_save))
+            }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.place_close))
+                Text(stringResource(R.string.place_cancel))
             }
         },
     )

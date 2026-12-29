@@ -124,7 +124,7 @@ fun QiraahScreen(
     WaktuTheme(theme, darkTheme = QiraahReaderLogic.quranSurfaceDark(reading, darkTheme)) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (reading) Color.White else MaterialTheme.colorScheme.background,
+            color = if (reading) Color.White else Color.Transparent,
         ) {
             val sides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
             Column(
@@ -133,7 +133,6 @@ fun QiraahScreen(
                     .windowInsetsPadding(
                         if (focus) WindowInsets.safeDrawing else WindowInsets.safeDrawing.only(sides),
                     )
-                    .padding(bottom = if (focus) 0.dp else bottomPadding),
             ) {
                 if (!focus) {
                     WaktuTabSelector(
@@ -144,11 +143,12 @@ fun QiraahScreen(
                         selectedIndex = if (quran) 1 else 0,
                         onSelect = { quran = it == 1 },
                         modifier = Modifier.padding(horizontal = 8.dp),
-                        showWave = true,
+                        showIndicator = true,
                     )
                 }
                 if (!quran) {
                     KnowledgeScreen(
+                        bottomPadding = if (focus) 0.dp else bottomPadding,
                         onOpenDestination = onOpenDestination,
                         initialQuery = searchReturnQuery,
                         onInitialQueryConsumed = onSearchReturnConsumed,
@@ -160,6 +160,7 @@ fun QiraahScreen(
                         start = start,
                         offset = offset,
                         focus = focus,
+                        bottomPadding = if (focus) 0.dp else bottomPadding,
                         onStart = { verse, scrollOffset ->
                             start = verse
                             offset = scrollOffset
@@ -201,6 +202,7 @@ private fun QuranLibrary(
     onResetReader: () -> Unit,
     onLaunchConsumed: () -> Unit,
     launchRequested: Boolean,
+    bottomPadding: Dp,
 ) {
     val context = LocalContext.current
     val edition by produceState<QuranEdition?>(null, context.applicationContext) {
@@ -234,6 +236,7 @@ private fun QuranLibrary(
         start == -1 -> QuranIndex(
             book = book,
             prefs = prefs,
+            bottomPadding = bottomPadding,
             onOpen = { index -> onStart(index, 0) },
         )
 
@@ -242,6 +245,7 @@ private fun QuranLibrary(
             start = start,
             offset = offset,
             focus = focus,
+            bottomPadding = bottomPadding,
             changeFocus = onFocusChange,
             close = onClose,
             prefs = prefs,
@@ -253,6 +257,7 @@ private fun QuranLibrary(
 private fun QuranIndex(
     book: QuranEdition,
     prefs: SharedPreferences,
+    bottomPadding: Dp,
     onOpen: (Int) -> Unit,
 ) {
     val lastKey = prefs.getString("anchor", null)
@@ -260,7 +265,14 @@ private fun QuranIndex(
     var saved by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     BackHandler(enabled = saved) { saved = false }
-    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = bottomPadding + 8.dp,
+        ),
+    ) {
         item {
             OutlinedTextField(
                 value = query,
@@ -348,6 +360,7 @@ private fun QuranReader(
     start: Int,
     offset: Int,
     focus: Boolean,
+    bottomPadding: Dp,
     changeFocus: (Boolean) -> Unit,
     close: () -> Unit,
     prefs: SharedPreferences,
@@ -394,7 +407,13 @@ private fun QuranReader(
         val boundsWidth = constraints.maxWidth.toFloat()
         val boundsHeight = constraints.maxHeight.toFloat()
         val margin = 8.dp
-        val marginPx = with(androidx.compose.ui.platform.LocalDensity.current) { margin.toPx() }
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val marginPx = with(density) { margin.toPx() }
+        val toolBoundsHeight = if (focus) {
+            boundsHeight
+        } else {
+            (boundsHeight - with(density) { bottomPadding.toPx() }).coerceAtLeast(0f)
+        }
 
         var dockX by rememberSaveable { mutableFloatStateOf(Float.NaN) }
         var dockY by rememberSaveable { mutableFloatStateOf(Float.NaN) }
@@ -406,8 +425,8 @@ private fun QuranReader(
         var exitSize by remember { mutableStateOf(IntSize.Zero) }
 
         val dockMaxX = (boundsWidth - dockSize.width).coerceAtLeast(0f)
-        val dockMaxY = (boundsHeight - dockSize.height).coerceAtLeast(0f)
-        LaunchedEffect(boundsWidth, boundsHeight, dockSize, dockPlaced) {
+        val dockMaxY = (toolBoundsHeight - dockSize.height).coerceAtLeast(0f)
+        LaunchedEffect(boundsWidth, boundsHeight, toolBoundsHeight, dockMaxY, dockSize, dockPlaced) {
             if (dockSize.width == 0 || dockSize.height == 0) return@LaunchedEffect
             if (!dockPlaced) {
                 dockX = dockMaxX / 2f
@@ -462,7 +481,12 @@ private fun QuranReader(
                         }
                     }
                 },
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 12.dp,
+                bottom = if (focus) 96.dp else bottomPadding + 96.dp,
+            ),
         ) {
             itemsIndexed(book.verses, key = { _, verse -> verse.key }) { _, verse ->
                 if (verse.ayat == 1) {

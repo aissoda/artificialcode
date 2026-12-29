@@ -1,3 +1,52 @@
+# Waktu handoff — WKT-R4 checkpoint (2026-12-25)
+
+Owner: worker `w1:p4`, reports to PM `w1:p2`. Development root is
+`artificialcode/applications/waktu/app`; the compatibility symlink under
+`applications/waktu` is not a development path. The `.superpowers` ledger is
+outside the authorized app root and was not modified.
+
+## WKT-R4 implementation evidence
+
+| Area | Result | Evidence |
+|---|---|---|
+| A+B — shell wave and dock | PASS (host) | Fixed shell wave begins at 40% viewport; selectors remain transparent with header-only indicators. Dock retains measured safe-area placement, 90% themed fill, opaque content, focus hiding and Quran-paper underlap. |
+| C+D — Knowledge/Quran | PASS (host) | Pager-owned long-press drag targets visible cells, latches edge paging and commits global reorder; six-pane normalization migrates legacy four-pane data. One vertical landing scroll owner preserves inline Notes and dock clearance. Search/drawer, localized page position, Search Surah and reader clearance are wired. |
+| E — timetable type | PASS (host) | Added `WaktuType.time = 20.sp`; only displayed timetable times use it, while prayer names retain existing roles. |
+| F — Fardhu volume | PASS (host) | Simple cog `AlarmOptionsDialog` has independent 0–100 draft volume, Save/Cancel semantics and existing per-prayer persistence callback; regression test covers all five obligatory prayers and mute. |
+| G — theme swatches | PASS (host) | Eight swatches use sharp overlapping rear primary/front pastel squares with selected state and existing accessible hit targets. |
+
+## WKT-R4 host verification
+
+Non-clean command from the actual development root:
+
+`JAVA_HOME=/home/amjad/.local/share/waktu/jdk-17 ./gradlew --offline lintDebug assembleDebug assembleRelease assembleDebugAndroidTest --console=plain`
+
+- **BUILD SUCCESSFUL**, 127 tasks.
+- **Tests:** 34 suites, **192 tests**, 0 failures, 0 errors, 0 skipped
+  (`testDebugUnitTest` passed separately after the final code changes).
+- **Lint:** **0 errors, 30 warnings, 1 hint**. Obvious R4 regressions were
+  removed; remaining warnings are existing dependency/UseKtx/plurals/API and
+  Compose frequently-changing-value categories.
+- **Debug APK:** `build/outputs/apk/debug/Waktu-debug.apk`, 25,768,454 bytes,
+  SHA-256 `bbbc017d1465d9f0a5a68ef18b90fa8c75455238d35e1b1d4de269426bb30a08`.
+- **Unsigned release:** `build/outputs/apk/release/Waktu-release-unsigned.apk`,
+  9,974,302 bytes, SHA-256
+  `18130349e23313997a98b7cf2d5619215d4ff93c7f392ea360ecdf0e8b519101`.
+- Preserved signed RC was absent locally after assembly. Downloads source was
+  verified against the expected SHA-256 before copying, then restored locally:
+  `build/outputs/apk/release/Waktu-release-signed.apk`, 10,015,157 bytes,
+  SHA-256 `26c9ad633473d5074686d0d2bd826dee4a9d87b953395d5e308144872264f9e8`.
+  No signing or overwrite occurred.
+
+## R4 device gate
+
+`/home/amjad/Android/Sdk/platform-tools/adb devices -l` has no attached
+device/emulator. Visual screenshots, TalkBack, rotation, API matrix, alarm
+delivery, compass and final device interaction remain **BLOCKED**, not claimed
+as accepted.
+
+---
+
 # Waktu handoff — WKT-R3-FULL local RC (2026-12-24)
 
 Owner: worker `w1:p4`, session `ses_d5a284406ffeJjhr1nEy0e0alr`, reports to
@@ -541,4 +590,54 @@ and tests. Verified 175 tests across 33 suites, no failures/errors/skips, lint
 `7a4353d1c33c9dba6b54510a23513951a7077816b62264f32de503756e3515bb`.
 No Android targets connected. Verify switching, relaunch, system mode, large
 text, EN/MS and reader contrast on device. Other R3 features are separate.
+
+## 2026-12-25 — R4 final host checkpoint
+
+R4 A–G implementation is complete on branch `wkt-r4-2026-12-25`. The shell
+wave/dock, Knowledge pager and Notes flow, Quran search label, timetable time
+role, per-Fardhu volume draft/save/cancel path, and overlapping theme swatches
+were updated without changing saved preference formats.
+
+Final corrections include four-row non-scroll list-mode pager layout, pager-owned
+long-press drag with real-cell hit testing and edge paging, dark-mode swatch
+layer reversal, and real DataStore volume save/reload coverage. Quran reader
+tool bounds re-clamp when measured bounds or dock placement changes; final verse
+content keeps `bottomPadding + 24.dp` outside focus and 96.dp in focus for dock
+and navigation clearance.
+
+Host evidence (non-clean; signed RC preserved):
+- `JAVA_HOME=/home/amjad/.local/share/waktu/jdk-17 ./gradlew --offline testDebugUnitTest lintDebug assembleDebug assembleRelease assembleDebugAndroidTest --console=plain` — BUILD SUCCESSFUL.
+- 34 suites / 193 tests / 0 failures / 0 errors / 0 skipped.
+- Lint: 0 errors / 30 warnings / 1 hint; remaining warnings are existing
+  dependency, UseKtx, plurals, API and frequently-changing-value categories.
+- Debug APK: 25,768,454 B, SHA-256
+  `3ed833c5d127e816747559dbe21a1d21a12c67496621055c596a80df3fbf84b0`.
+- Unsigned release: 9,974,302 B, SHA-256
+  `39bd556471a54bf649ab292f2359ef8941d02d2d6a645d963fc8850f0d7bb6de`.
+- Signed RC was restored locally from the verified existing Downloads artifact
+  without signing or overwriting Downloads: 10,015,157 B, SHA-256
+  `26c9ad633473d5074686d0d2bd826dee4a9d87b953395d5e308144872264f9e8`.
+
+Device acceptance remains blocked: `adb devices -l` reports no attached device
+or emulator. Runtime screenshots, TalkBack, rotation, large-type, alarm/audio,
+Quran tool overlap, and drag interaction remain device-only gaps.
+
+### Final two-source corrections
+
+- `ui/AzanHome.kt`: simple Fardhu volume `Slider` now uses the same formatted
+  `alarm_volume` label as its visible text and accessibility content description.
+- `ui/QiraahScreen.kt`: non-focus Quran list bottom padding is now
+  `bottomPadding + 96.dp`, matching the draggable toolbar clearance; focus
+  remains 96.dp.
+
+Final non-clean verification after these corrections:
+- 34 suites / 193 tests / 0 failures / 0 errors / 0 skipped.
+- Lint: 0 errors / 30 warnings / 1 hint.
+- Debug APK: 25,768,454 B, SHA-256
+  `2f0f3e1b489ffcec6e7c7033c19dfca2d76010f56e7a53bc31161be09570c0f6`.
+- Unsigned release: 9,974,302 B, SHA-256
+  `8beb964e274f5a5807c38bbf92e4c2b5df0bbb0879b4c09fd9a8d51872a59a62`.
+- The preserved signed RC was restored locally after verifying the Downloads
+  source hash: 10,015,157 B, SHA-256
+  `26c9ad633473d5074686d0d2bd826dee4a9d87b953395d5e308144872264f9e8`.
 

@@ -33,6 +33,16 @@ class KnowledgePaneOrderTest {
     }
 
     @Test
+    fun `four pane legacy order migrates by appending notes and muktayat`() {
+        val raw = "RECENTS,BROWSE,BAITULHIKMAH,LEARNINGS"
+
+        assertEquals(
+            listOf("RECENTS", "BROWSE", "BAITULHIKMAH", "LEARNINGS", "MUKTAYAT", "NOTES"),
+            KnowledgePaneOrder.normalize(raw, known),
+        )
+    }
+
+    @Test
     fun `serialization round trips a reordered list`() {
         val reordered = listOf("NOTES", "RECENTS", "BROWSE", "LEARNINGS", "MUKTAYAT", "BAITULHIKMAH")
 

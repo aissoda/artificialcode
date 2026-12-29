@@ -58,7 +58,7 @@ fun HomeTabScreen(
         LocalConfiguration.current.locales[0],
     )
 
-    Scaffold { innerPadding ->
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -113,6 +113,7 @@ private val FETCHED_AT_FORMATTER_PATTERN = "d MMMM yyyy, HH:mm 'MYT'"
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit,
+    bottomPadding: Dp = 0.dp,
     viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
     alarmViewModel: AlarmSettingsViewModel = viewModel(factory = AlarmSettingsViewModel.Factory),
 ) {
@@ -197,6 +198,7 @@ fun HomeScreen(
         locationMessage = locationMessage,
         isDetectingLocation = isDetectingLocation,
         onOpenSettings = onOpenSettings,
+        bottomPadding = bottomPadding,
         onOpenLocation = { showLocationSelector = true },
         onSetAlarmEnabled = alarmViewModel::setEnabled,
         onToggleAlarm = alarmViewModel::setPrayer,
@@ -543,7 +545,7 @@ fun SettingsScreen(
         onPauseOrDispose { }
     }
 
-    Scaffold { innerPadding ->
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1184,25 +1186,26 @@ private fun ThemeSwatch(
     selected: Boolean,
 ) {
     val scheme = colorsFor(theme, darkTheme)
-    val shape = RoundedCornerShape(9.dp)
     val checkColor = MaterialTheme.colorScheme.onPrimary
+    val rear = if (darkTheme) scheme.primaryContainer else scheme.primary
+    val front = if (darkTheme) scheme.primary else scheme.primaryContainer
     Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(shape)
-            .background(scheme.background)
-            .border(1.dp, scheme.outline, shape),
+        modifier = Modifier.size(36.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
-                .background(scheme.primaryContainer, CircleShape),
+                .align(Alignment.TopStart)
+                .padding(start = 3.dp, top = 3.dp)
+                .size(21.dp)
+                .background(rear),
         )
         Box(
             modifier = Modifier
-                .size(8.dp)
-                .background(scheme.primary, CircleShape),
+                .align(Alignment.BottomEnd)
+                .padding(end = 3.dp, bottom = 3.dp)
+                .size(21.dp)
+                .background(front),
         )
         if (selected) {
             Box(

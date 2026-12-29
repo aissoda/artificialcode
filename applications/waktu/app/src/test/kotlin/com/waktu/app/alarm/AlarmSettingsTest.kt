@@ -165,4 +165,14 @@ class AlarmSettingsTest {
         assertEquals(15, settings.leadOf(Prayer.DHUHR))
         assertEquals(7, settings.leadOf(Prayer.ASR))
     }
+
+    @Test
+    fun `all five obligatory volumes remain independent and allow mute`() {
+        val volumes = Prayer.obligatory.mapIndexed { index, prayer -> prayer to index * 25 }.toMap()
+        val settings = AlarmSettings(volumes = volumes)
+
+        assertEquals(volumes, Prayer.obligatory.associateWith { settings.options(it).volume })
+        assertFalse(settings.options(Prayer.FAJR).copy(volume = 0).playsSound)
+        assertEquals(100, settings.options(Prayer.ISHA).volume)
+    }
 }

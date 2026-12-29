@@ -125,6 +125,7 @@
     <string name="settings_title">Tetapan</string>
     <string name="home_greeting">Assalamualaikum,</string>
     <string name="quran_search">Cari surah</string>
+    <string name="knowledge_page_position">Halaman ilmu %1$d daripada %2$d</string>
     <string name="settings_subtitle">Bahasa, tema, audio azan dan kebenaran</string>
     <string name="settings_back">Kembali</string>
     <string name="settings_alarm_title">Pengingat azan</string>
