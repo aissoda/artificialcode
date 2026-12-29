@@ -39,7 +39,7 @@ def status():
                                         for tab in space["tabs"]})
 
 
-def control(action, target=None):
+def control(action, target=None, *, watch=False):
     import orchestrator as team
     with team.locked() as state:
         sessions = state["sessions"]
@@ -87,6 +87,10 @@ def control(action, target=None):
             state.pop("pending")
         team.verify_writer(state, "Developer", developer)
         state.pop("incident", None)
+        if watch:
+            # Bind scheduling to the same approval while its lock is held.
+            state["watch"] = state["roadmap"].setdefault("id", team.uuid.uuid4().hex)
+            state.pop("scheduler_error", None)
         team.save(state)
 
 
@@ -97,17 +101,9 @@ def main():
     args = parser.parse_args()
     if args.action == "status":
         return status()
-    control(args.action, args.target)
+    control(args.action, args.target, watch=args.action == "recover")
     if args.action == "recover":
         import coordinator
-        import orchestrator as team
-        with team.locked() as state:
-            plan = state.get("roadmap", {})
-            if not plan.get("recover") or state["paused"] or state.get("pending") or plan.get("blocked"):
-                raise ValueError("Recovery scope changed; check status")
-            state["watch"] = plan.setdefault("id", team.uuid.uuid4().hex)
-            state.pop("scheduler_error", None)
-            team.save(state)
         coordinator.launch()
         print("Reconciled. Coordinator requested; finish this turn so work can continue.")
     elif args.action == "tools":

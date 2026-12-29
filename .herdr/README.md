@@ -110,7 +110,9 @@ roadmaps and recent messages. History records evidence, never authority.
 `/release-check` checks the last completed scope against the current files;
 manual acceptance, signing and deployment still require the user.
 
-`EVIDENCE` reruns approved checks and both reviews once per milestone.
+`EVIDENCE` alone reruns approved checks and both reviews once per milestone.
+When the other reviewer requests action, that action gets the proof request
+and any repair triggers fresh checks and reviews.
 Missing browser approval or repeated missing proof stops for human input.
 `DECISION` asks Architect to clarify an in-scope repair (twice at most).
 `DEBUG` requires recovery approval. `HUMAN`, `CRITICAL`, legacy `STOP` or

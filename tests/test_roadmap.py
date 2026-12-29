@@ -926,6 +926,104 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(self.transfers.count(("Developer", True)), 1)
         self.assertIn("storage", self.state["history"][-1]["outcome"])
 
+    def test_coord_review_safety_overrides_done_before_host_check(self):
+        import coordinator as c
+        self.approve("Save", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "DONE M1-D0\n" + "x" * 1300 + "\nCRITICAL: storage corruption"
+        c.tick()
+        self.finish()
+        c.tick()
+        self.assertFalse(self.permissions or self.debug_permissions)
+        record = self.state["history"][-1]
+        self.assertIsNone(record["verification"])
+        self.assertIn("storage corruption", record["outcome"])
+
+    def test_coord_review_rescue_detects_critical_before_restoring_access(self):
+        import coordinator as c
+        import rescue
+        self.approve("Save", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nCRITICAL: storage corruption"
+        c.tick()
+        self.finish()
+        self.permissions.clear()
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Debugger"), self.assertRaises(ValueError):
+            rescue.control("recover")
+        self.assertEqual(self.transfers.count(("Developer", True)), 1)
+        c.tick()
+        self.assertIn("storage corruption", self.state["history"][-1]["outcome"])
+
+    def test_coord_review_diagnostic_has_its_own_clock(self):
+        import coordinator as c
+        self.approve("Save", "--recover")
+        c.start(self.state)
+        c.tick()
+        started = self.state["tasks"]["M1-D0"]["started"]
+        with patch.object(team.time, "time", return_value=started + 1100):
+            c.tick()
+            self.assertEqual(self.pending, ["Developer", "Debugger"])
+            self.assertEqual(self.state["tasks"]["T-M1-D0"].get("started"), started + 1100)
+            self.assertEqual(c.tick(), 5)
+        self.assertFalse(self.debug_permissions)
+
+    def test_coord_review_diagnostics_do_not_store_private_cli_data(self):
+        import coordinator as c
+        import subprocess
+        for error in (subprocess.TimeoutExpired(["opencode", "--data", "private message"], 30),
+                      ValueError("OpenCode post session/ses_Developer/prompt: private message")):
+            with patch.object(c, "tick", side_effect=error), patch.object(c.time, "sleep"):
+                c.serve()
+            self.assertNotIn("private message", self.state["scheduler_error"])
+
+    def test_coord_review_lost_diagnosis_still_alerts_architect(self):
+        import coordinator as c
+        self.approve("Save", "--recover")
+        c.start(self.state)
+        team.close(self.state, set(), "HUMAN: confirm storage")
+        c.tick()
+        sent = self.state["mail"][0]["sent"]
+        with patch.object(team.time, "time", return_value=sent + 61):
+            self.assertIsNotNone(c.tick())
+            c.tick()
+        self.assertEqual([r for r, _ in self.jobs], ["Debugger", "Architect"])
+        self.assertEqual(self.state["mail"][0]["status"], "inspect delivery")
+
+    def test_coord_review_recheck_cannot_dismiss_debug_request(self):
+        self.approve("Save")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: need fresh check"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: trace unexpected rounding"
+        with self.assertRaisesRegex(ValueError, "unexpected rounding"):
+            self.cli("run")
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertEqual(len(self.jobs), 3)
+        self.approve("Save", "--recover")
+        self.cli("run")
+        self.assertEqual(self.jobs[6][0], "Debugger")
+        self.assertIn("fresh check", self.jobs[6][1])
+
+    def test_coord_review_recover_cannot_watch_replacement_scope(self):
+        import coordinator as c
+        import rescue
+        self.approve("Save", "--recover")
+        control = rescue.control
+        def replace_after_unlock(*args, **kwargs):
+            result = control(*args, **kwargs)
+            self.cli("close")
+            # Deliver any closure notices before the next approval.
+            state = self.state
+            for item in state.get("mail", []):
+                item["status"] = "acknowledged"
+            team.save(state)
+            self.approve("Export", "--recover")
+            return result
+        with patch.object(rescue, "control", replace_after_unlock), \
+                patch.dict(os.environ, {}, clear=True), \
+                patch.object(sys, "argv", ["rescue.py", "recover"]), patch.object(c, "launch"):
+            rescue.main()
+        self.assertEqual(self.state["roadmap"]["items"], ["Export"])
+        self.assertNotIn("watch", self.state)
+
     def test_coordinator_closed_mail_can_restart_without_authorization(self):
         import coordinator as c
         state = self.state

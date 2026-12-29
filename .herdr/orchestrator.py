@@ -34,7 +34,8 @@ def api(method, path, body=None, *, page=False):
         cmd.extend(["--data", json.dumps(body)])
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
     if result.returncode:
-        raise ValueError(f"OpenCode {method} {path}: {(result.stderr or result.stdout)[:300]}")
+        # API output can echo prompt data into persisted recovery reports.
+        raise ValueError(f"OpenCode {method} {path}: exit {result.returncode}")
     if (method == "patch" or path.endswith("/agent")) and not result.stdout.strip():
         return None  # HTTP 204
     response = json.loads(result.stdout)
@@ -243,6 +244,15 @@ def refresh(state, active):
             task.update(status="blocked", stopped=False, report="Unexpected or missing reply agent")
             continue
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
+        # All consumers, including /recover, must see risk before any grant
+        # restoration. Inspect the entire turn before clipping the report.
+        if "roadmap" in state:
+            risk = re.search(r"\b(STOP|HUMAN|CRITICAL)\s*:", text, re.I)
+            if risk:
+                report = risk[1].upper() + ": " + text[risk.end():].strip()[:1100]
+                task.update(status="blocked", report=report, stopped=False)
+                state["roadmap"]["blocked"] = f"Inspect {key}: {report}"
+                continue
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
         if "roadmap" in state and (task["role"] in ("QA", "Reviewer", "Architect")
@@ -340,9 +350,10 @@ def timeout_diagnosis(state, key, active):
         return
     verify_writer(state, "Debugger", validate(state, "Debugger"))
     mid = "msg_" + uuid.uuid4().hex
-    state["tasks"][diagnostic] = dict(role="Debugger", message=mid, status="running")
+    state["tasks"][diagnostic] = dict(role="Debugger", message=mid, status="running",
+                                      started=time.time())
     save(state)
-    text = (f"Task {diagnostic}. Three waits timed out on {key}. Perform read-only /debug-herdr "
+    text = (f"Task {diagnostic}. Extended wait on {key}. Perform read-only /debug-herdr "
             f"diagnosis. No edits or state changes. Only if safe to continue: DONE {diagnostic} "
             f"then PASS: cause and safe next action. Otherwise BLOCKED {diagnostic} then STOP: "
             "risk or uncertainty. <90 words.")
@@ -712,11 +723,14 @@ def step(state, active):
             if plan.get("rechecks") or (not plan.get("browser") and
                                         re.search(r"browser|chrome", findings, re.I)):
                 raise RoadmapBlocked(findings)
-            plan["rechecks"] = 1
-            plan.setdefault("incidents", []).append(f"{milestone} recheck: {findings}")
-            state.pop("verification")
-            save(state)
-            return "continue"
+            # A repair already forces fresh checks and reviews. Keep the
+            # other reader's action and include the proof request in its brief.
+            if all(not d or d.startswith("EVIDENCE:") for d in defects):
+                plan["rechecks"] = 1
+                plan.setdefault("incidents", []).append(f"{milestone} recheck: {findings}")
+                state.pop("verification")
+                save(state)
+                return "continue"
         if any(d.startswith("DECISION:") for d in defects):
             answer = decision(state, active, f"{milestone}-A{revision}", findings)
             if answer is None:

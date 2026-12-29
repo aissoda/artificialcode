@@ -3,7 +3,6 @@ import argparse
 import fcntl
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -109,7 +108,7 @@ def mail(state, active):
         if not text or not text.startswith("HERDR: ") or len(text) > 600 or not text[7:].strip():
             item["status"] = "invalid report"
             team.save(state)
-            return False
+            return any(m["status"] in OPEN for m in state["mail"])
         item.update(text=text[7:], status="queued")
         team.save(state)
     if sid in active:
@@ -131,7 +130,7 @@ def mail(state, active):
     if result is None:
         item["status"] = ("inspect delivery" if time.time() - item["sent"] > 60 else "unconfirmed")
         team.save(state)
-        return item["status"] == "unconfirmed"
+        return any(m["status"] in OPEN for m in state["mail"])
     item.update(status="acknowledged" if result else "invalid reply", reply=result[:600])
     if role == "Debugger" and not item.get("returning"):
         response = enqueue(state, "Architect", "Debugger: " + (result or "No confirmed diagnosis"), system=True)
@@ -202,12 +201,6 @@ def tick():
             team.inspect_session(state, "Architect")
             team.refresh(state, active)
             team.save(state)
-            for key, task in state["tasks"].items():
-                if task["status"] == "blocked" and re.search(
-                        r"(?im)^(?:STOP|HUMAN|CRITICAL):", task["report"]):
-                    plan["blocked"] = f"Inspect {key}: {task['report']}"
-                    team.save(state)
-                    break
             if plan.get("blocked") and not team.running(state):
                 team.close(state, active, plan["blocked"])
                 return 0
@@ -269,7 +262,11 @@ def serve():
                     time.sleep(3)
                     continue
                 with team.locked() as state:
-                    state["scheduler_error"] = str(error)[:400]
+                    # Subprocess exceptions may include the complete prompt.
+                    if type(error) is ValueError and not str(error).startswith("OpenCode "):
+                        state["scheduler_error"] = str(error)[:400]
+                    else:
+                        state["scheduler_error"] = f"{type(error).__name__}: inspect /debug-status before resuming"
                     team.save(state)
                 return
 
