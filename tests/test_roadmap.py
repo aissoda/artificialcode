@@ -54,6 +54,8 @@ class Roadmap(unittest.TestCase):
     def api(self, method, path, body=None, *, page=False):
         if path == "session/active":
             return [self.sessions[r] for r in self.pending]
+        if path.endswith("/permission"):
+            return []
         sid = path.split("/")[1]
         role = sid[4:]
         if method == "patch":
@@ -488,7 +490,7 @@ class Roadmap(unittest.TestCase):
     def test_verify_existing_work_before_development_then_continue(self):
         (self.tests / "test_existing.py").write_text(
             "import unittest\nclass Tests(unittest.TestCase):\n    def test_ok(self): pass\n")
-        self.approve("Existing totals", "Export CSV", "--verify-first")
+        self.cli("verifyfirst", "demo", "python", "Existing totals", "Export CSV")
         self.assertTrue(json.loads(self.cli("status"))["roadmap"]["verify_first"])
         self.assertIn("M1 passed (0 repairs)", self.cli("run"))
         self.assertEqual([r for r, _ in self.jobs], ["QA", "Reviewer", "Developer", "QA", "Reviewer"])
@@ -503,7 +505,7 @@ class Roadmap(unittest.TestCase):
         (self.tests / "test_total.py").write_text(
             "import unittest\nclass Tests(unittest.TestCase):\n"
             "    def test_total(self): self.fail('rounding mismatch')\n")
-        self.approve("Existing totals", "--verify-first")
+        self.cli("verifyfirst", "demo", "python", "Existing totals")
         self.cli("run")
         self.assertEqual([r for r, _ in self.jobs], ["Developer", "QA", "Reviewer"])
         brief = self.jobs[0][1]
@@ -514,13 +516,13 @@ class Roadmap(unittest.TestCase):
 
     def test_verify_first_requires_existing_project_and_criteria(self):
         for args in [("demo", "python"), ("missing", "python", "Existing totals")]:
-            with self.assertRaisesRegex(ValueError, "verify-first"):
-                self.cli("approve", *args, "--verify-first")
+            with self.assertRaisesRegex(ValueError, "verifyfirst"):
+                self.cli("verifyfirst", *args)
             self.assertFalse(self.permissions)
             self.assertNotIn("app", self.state)
 
     def test_verify_first_checks_grant_before_host_tests(self):
-        self.approve("Existing totals", "--verify-first")
+        self.cli("verifyfirst", "demo", "python", "Existing totals")
         self.permissions.append(dict(action="edit", resource="*", effect="allow"))
         with patch.object(team, "check", side_effect=AssertionError("ran host tests")), \
                 self.assertRaisesRegex(ValueError, "permission mismatch"):
@@ -676,3 +678,273 @@ class Roadmap(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.approve("  ")
         self.assertFalse(self.permissions)
+
+    def test_coordinator_commands_match_guide_and_permissions(self):
+        guide = (ROOT / "commands.md").read_text()
+        commands = ROOT / ".opencode/commands"
+        for command in commands.glob("*.md"):
+            self.assertIn("/" + command.stem, guide)
+        for name in ("verifyfirst", "hcommands", "incidents", "messages", "usage", "release-check"):
+            self.assertTrue((commands / (name + ".md")).exists())
+        self.assertIn("commands.md", (commands / "hcommands.md").read_text())
+        config = json.loads((ROOT / ".opencode/opencode.jsonc").read_text())
+        for role in ("lead", "debugger"):
+            rules = config["agents"][role]["permissions"]
+            self.assertIn(dict(action="shell", resource="python3 .herdr/coordinator.py relay",
+                               effect="allow"), rules)
+            self.assertEqual(dict(action="shell", resource="python3 .herdr/orchestrator.py verifyfirst *",
+                                  effect="ask") in rules, role == "lead")
+
+    def test_coordinator_debug_verdict_requires_recovery(self):
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: inconsistent total"
+        self.approve("Add totals")
+        with self.assertRaisesRegex(ValueError, "inconsistent total"):
+            self.cli("run")
+        self.assertNotIn(("Debugger", True), self.transfers)
+        self.approve("Add totals", "--recover")
+        self.cli("run")
+        self.assertIn(("Debugger", True), self.transfers)
+        self.assertEqual([r for r, _ in self.jobs[-3:]], ["Debugger", "QA", "Reviewer"])
+
+    def test_coordinator_missing_browser_proof_rechecks_once(self):
+        self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: Browser proof needed"
+        with patch("browser_check.run", side_effect=["PASS: first", "PASS: second"]):
+            self.cli("run")
+        self.assertIn("second", self.jobs[-1][1])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "QA", "Reviewer", "QA", "Reviewer"])
+
+    def test_coordinator_critical_overrides_fix_and_archives_without_access(self):
+        self.approve("Save", "Export", "--recover")
+        self.replies.update({"M1-Q0": "BLOCKED M1-Q0\nFIX: typo",
+                             "M1-V0": "BLOCKED M1-V0\nCRITICAL: damaged storage"})
+        with self.assertRaisesRegex(ValueError, "damaged storage"):
+            self.cli("run")
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("roadmap", self.state)
+        saved = self.state["history"][-1]
+        self.assertEqual(saved["items"], ["Save", "Export"])
+        self.assertIn("damaged storage", saved["outcome"])
+        self.assertNotIn("sessions", saved)
+        with self.assertRaises(ValueError):
+            self.cli("run")
+
+    def test_coordinator_usage_exact_turn_and_stale_release(self):
+        import coordinator as c
+        self.approve("Add totals")
+        def finish():
+            self.finish()
+            usage = dict(input=10, output=5, reasoning=2, cache=dict(read=100, write=1))
+            for messages in self.messages.values():
+                if "tokens" not in messages[0]:
+                    messages[0]["tokens"] = usage
+                    messages.insert(1, dict(type="assistant", tokens=usage))
+                    messages[:0] = [dict(type="assistant", tokens=usage), dict(type="user", id="later")]
+        with patch.object(team, "wait", finish):
+            self.cli("run")
+        self.assertEqual(c.report(self.state, "usage")["M1"]["Developer"]["input"], 20)
+        self.assertEqual(c.report(self.state, "usage")["M1"]["QA"]["cache_read"], 200)
+        self.assertTrue(c.report(self.state, "release-check")["candidate"])
+        (self.tests.parent / "total.py").write_text("changed = True")
+        self.assertFalse(c.report(self.state, "release-check")["candidate"])
+
+    def test_coordinator_relay_from_either_tab_uses_exact_turn(self):
+        import coordinator as c
+        for role, target in [("Debugger", "Architect"), ("Architect", "Debugger")]:
+            mid = "msg_" + role
+            self.messages[role] = [dict(type="user", id=mid)]
+            with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions[role]):
+                c.relay(self.state)
+                c.relay(self.state)
+            self.messages[role].insert(0, dict(type="assistant", agent=team.ROLES[role]["agent"],
+                finish="stop", content=[dict(type="text", text="HERDR: check totals")]))
+            c.mail(self.state, {self.sessions[target]})
+            before = len(self.jobs)
+            c.mail(self.state, set())
+            self.assertEqual(len(self.jobs), before + 1)
+            self.assertIn("check totals", self.jobs[-1][1])
+            self.assertEqual(self.jobs[-1][0], target)
+            sent = self.state["mail"][-1]
+            self.messages[target] = [
+                dict(type="assistant", agent=team.ROLES[target]["agent"], finish="stop",
+                     content=[dict(type="text", text="Confirmed")]),
+                dict(type="user", id=sent["message"])]
+            c.mail(self.state, set())
+            matched = next(m for m in self.state["mail"] if m.get("message") == sent["message"])
+            self.assertEqual(matched["status"], "acknowledged")
+            if target == "Debugger":
+                self.assertEqual(self.state["mail"][-1]["to"], "Architect")
+                self.assertIn("Confirmed", self.state["mail"][-1]["text"])
+        self.assertFalse(self.transfers)
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_QA"), self.assertRaises(ValueError):
+            c.relay(self.state)
+
+    def test_coordinator_lost_delivery_no_replay_or_permission(self):
+        import coordinator as c
+        state = self.state
+        c.enqueue(state, "Debugger", "Check model")
+        team.save(state)
+        self.lost = "Debugger"
+        with self.assertRaises(TimeoutError):
+            c.mail(self.state, set())
+        c.mail(self.state, set())
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.transfers)
+        self.assertEqual(self.state["mail"][0]["status"], "unconfirmed")
+
+    def test_coordinator_background_restart_and_approval_boundary(self):
+        import coordinator as c
+        self.approve("Add totals", "--recover")
+        self.permissions.clear()
+        c.start(self.state)
+        with c.exclusive():
+            with self.assertRaises(BlockingIOError), c.exclusive():
+                pass
+        c.tick()
+        self.assertEqual(self.permissions, team.grants("demo", "Developer"))
+        self.assertEqual(len(self.jobs), 1)
+        c.tick()
+        self.assertEqual(len(self.jobs), 1)
+        for _ in range(10):
+            if self.pending:
+                self.finish()
+            c.tick()
+            if "roadmap" not in self.state:
+                break
+        self.assertNotIn("roadmap", self.state)
+        self.assertFalse(self.permissions)
+        self.assertEqual(self.state["mail"][-1]["to"], "Architect")
+        c.start(self.state)  # Only the queued completion notice may resume.
+        self.assertNotIn("watch", self.state)
+        self.assertFalse(self.permissions)
+        with self.assertRaises(ValueError):
+            c.start(dict(self.state, mail=[]))
+
+    def test_coordinator_decision_never_counts_as_review(self):
+        import coordinator as c
+        self.approve("Add totals")
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDECISION: use existing rounding?"
+        c.start(self.state)
+        for _ in range(16):
+            if self.pending:
+                for key, task in self.state["tasks"].items():
+                    if task["role"] == "Architect":
+                        self.replies[key] = f"BLOCKED {key}\nFIX: use existing rounding"
+                self.finish()
+            c.tick()
+            if "roadmap" not in self.state:
+                break
+        self.assertEqual([r for r, _ in self.jobs], [
+            "Developer", "QA", "Reviewer", "Architect", "Developer", "QA", "Reviewer"])
+        self.assertFalse(self.permissions)
+
+    def test_coordinator_recovery_starts_from_debugger(self):
+        import coordinator as c
+        import rescue
+        self.approve("Total", "--recover")
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Debugger"), \
+                patch.object(sys, "argv", ["rescue.py", "recover"]), \
+                patch.object(c, "launch") as launch:
+            rescue.main()
+        self.assertEqual(self.state["watch"], self.state["roadmap"]["id"])
+        launch.assert_called_once()
+
+    def test_coordinator_permission_request_prevents_restoration(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        self.permissions.clear()
+        c.start(self.state)
+        def pending(method, path, *args, **kwargs):
+            if path == "session/ses_Developer/permission":
+                return [{"id": "request"}]
+            return self.api(method, path, *args, **kwargs)
+        with patch.object(team, "api", pending), self.assertRaisesRegex(ValueError, "permission"):
+            c.tick()
+        self.assertFalse(self.permissions or self.jobs)
+
+    def test_coordinator_human_alert_only_after_revocation(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        c.start(self.state)
+        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nHUMAN: frequency of saves"
+        for _ in range(10):
+            if self.pending:
+                self.finish()
+            c.tick()
+            if "roadmap" not in self.state:
+                break
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertEqual(self.state["mail"][0]["to"], "Debugger")
+        self.assertIn("frequency of saves", self.state["mail"][0]["text"])
+        self.assertIn("Total", str(c.report(self.state, "incidents")))
+
+    def test_coordinator_uncertain_mail_cannot_block_later_work_forever(self):
+        import coordinator as c
+        state = self.state
+        c.enqueue(state, "Debugger", "Check totals")
+        c.mail(state, set())
+        with patch.object(c.time, "time", return_value=self.state["mail"][0]["sent"] + 90):
+            c.mail(self.state, set())
+        self.assertEqual(self.state["mail"][0]["status"], "inspect delivery")
+        self.assertFalse(c.mail(self.state, set()))
+        self.assertEqual(len(self.jobs), 1)
+
+    def test_coordinator_existing_advisory_does_not_overwrite_new_scope(self):
+        import coordinator as c
+        state = self.state
+        c.enqueue(state, "Debugger", "Inspect totals")
+        c.mail(state, set())
+        with self.assertRaisesRegex(ValueError, "advisory"):
+            self.approve("New scope")
+        self.assertFalse(self.permissions)
+
+    def test_coordinator_blocked_writer_gets_in_scope_decision(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: which rounding?"
+        self.replies["M1-A0"] = "BLOCKED M1-A0\nFIX: use approved rounding"
+        for _ in range(14):
+            if self.pending:
+                self.finish()
+            c.tick()
+            if "roadmap" not in self.state:
+                break
+        self.assertEqual([r for r, _ in self.jobs],
+                         ["Developer", "Architect", "Developer", "QA", "Reviewer"])
+        self.assertIn("approved rounding", self.jobs[2][1])
+
+    def test_coordinator_critical_never_restores_missing_access(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nCRITICAL: storage"
+        c.tick()
+        self.finish()
+        self.permissions.clear()
+        c.tick()
+        self.assertEqual(self.transfers.count(("Developer", True)), 1)
+        self.assertIn("storage", self.state["history"][-1]["outcome"])
+
+    def test_coordinator_closed_mail_can_restart_without_authorization(self):
+        import coordinator as c
+        state = self.state
+        c.enqueue(state, "Debugger", "Investigate storage")
+        team.save(state)
+        with patch.object(sys, "argv", ["coordinator.py", "start"]), \
+                patch.object(c, "launch") as launch:
+            c.main()
+        launch.assert_called_once()
+        self.assertNotIn("watch", self.state)
+        self.assertFalse(self.transfers)
+
+    def test_coordinator_paused_assignment_no_implicit_resume(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        c.start(self.state)
+        self.cli("pause")
+        self.assertIsNone(c.tick())
+        self.assertFalse(self.jobs)
+        self.cli("resume")
+        c.tick()
+        self.assertEqual(len(self.jobs), 1)

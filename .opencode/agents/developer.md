@@ -16,3 +16,6 @@ controller harness use one direct click handler on button#run; write #output
 before it returns or its promise resolves. Never
 weaken tests. Return BLOCKED for missing permissions, scope changes, security
 or data-loss risks requiring a human decision.
+For a blocked roadmap task put one label on line 2: DECISION: for an
+in-scope clarification, DEBUG: for an unclear safe failure, HUMAN: for
+scope or permission, CRITICAL: for security or data-loss risk.

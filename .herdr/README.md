@@ -24,7 +24,7 @@ Desktop, leaving Core running. Run the preview before making any changes.
 Architect is the `lead` profile. Use its registered session. The controller
 addresses sessions by ID even when the visible tab changes. Use `/sessions`
 to reselect the matching Artificialcode role. New chats are not registered.
-Never give persistent permission to `approve`. It creates missing scaffolding,
+Never give persistent permission to `approve` or `verifyfirst`. Approval can create missing scaffolding,
 grants Developer edits for one app, and authorizes that app's tests on the host.
 Only approve trusted projects: tests can run arbitrary code with your account's
 access. These controls are not an OS sandbox. Built-in runners are Python
@@ -35,25 +35,26 @@ For automatic progression, include the approved criteria as ordered arguments:
 
 ```sh
 python3 .herdr/orchestrator.py approve my-app python 'Persist entries across restart' 'Total entries by month'
-python3 .herdr/orchestrator.py run
+python3 .herdr/coordinator.py start
 ```
 
-`run` handles dispatch, waits and checks. Failed checks go straight to Developer.
+`start` schedules local work independently of the initiating turn. Use
+`/hcommands` for [commands by role](../commands.md). Failed checks go straight to Developer.
 Green checks trigger parallel QA and Reviewer tasks. Both must return `DONE ID`
 then `PASS: evidence`. `BLOCKED ID` then `FIX: defect` requests a repair;
 `STOP: reason` or malformed reports require intervention. Five repairs per
 milestone, with a `Strategy:` explanation on repair three. Success and terminal
 blockers revoke access. Errors contacting workers or running tools can leave
 access active: inspect `status` and the tabs before continuing or closing.
-Use `resume` then `run` after a pause. Without milestone arguments `approve`
+Use `/resume` after a pause. Without milestone arguments `approve`
 enables manual `send`, `wait` and `check` instead.
 
 If a scope closed after implementation, obtain fresh approval for the remaining
-criteria and append `--verify-first` to `approve` for an existing app:
+criteria with `/verifyfirst` in Architect. The Verify equivalent is:
 
 ```sh
-python3 .herdr/orchestrator.py approve my-app python 'Persist entries across restart' 'Total entries by month' --verify-first
-python3 .herdr/orchestrator.py run
+python3 .herdr/orchestrator.py verifyfirst my-app python 'Persist entries across restart' 'Total entries by month'
+python3 .herdr/coordinator.py start
 ```
 
 This grants the usual scoped access. Milestone one starts with a fresh check
@@ -72,21 +73,49 @@ Keep external inputs and dependencies stable throughout the run.
 
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
-revokes both writers' access after work stops. A timed-out wait triggers a state
+revokes both writers' access after work stops. For legacy foreground `run`
+only, a timed-out wait triggers a state
 check. For an active worker without a pending permission, the controller tries
 up to three waits total per worker in that batch. It never resends the prompt.
 `status` and `run` match the original prompt ID to the final assistant message
 before the next user turn, searching up to ten pages of 100 messages each.
 If interrupted, inspect the worker tab and use `status`. Once confirmed,
-continue an active roadmap with `run` if the previous process exited. If unresolved,
+continue an active roadmap with `/resume` if the previous process exited. If unresolved,
 stop pending work and run `python3 .herdr/orchestrator.py close` from Verify
 once workers are idle. Also use `close` after interrupted permission changes:
-access may remain active until revocation succeeds. Closing clears local task
-reports; preserve reviewed decisions in the handoff first. If the local
+access may remain active until revocation succeeds. Closing clears active tasks;
+preserve reviewed decisions in the handoff first. If the local
 registry is lost, revoke any old writer grant in OpenCode before retiring
 the old sessions and closing stale role tabs. Setup checks role names and
 registry entries; it cannot detect a manual session switch inside a tab.
 The `wait` endpoint is experimental in OpenCode V2. Avoid unattended retries.
+
+## Local coordinator
+
+`python3 .herdr/coordinator.py start` continues an approved roadmap. A local
+file lock serializes schedulers and foreground runs. No login hook is installed.
+After a restart use `/resume`. The coordinator checks the original message
+ID, never resends an uncertain prompt and waits for idle recipients. A slow
+Developer can get one read-only diagnosis with approved recovery. Check
+`/incidents` if scheduling stops; never assume a stopped process revoked grants.
+
+`/relay` arms one direct Architect or Debugger turn. Only a final `HERDR: `
+brief of at most 600 characters is sent. A reply to a Debugger consultation
+returns to Architect automatically. `/messages` shows deliveries. Do not
+include secrets. Advisories and decisions consume the receiving model's
+tokens. Local scheduling uses no model. `/usage` counts recorded worker
+steps by role and milestone, excluding chat, mailbox and missing usage.
+No cost reduction is guaranteed. The ignored registry retains up to 20 closed
+roadmaps and recent messages. History records evidence, never authority.
+`/release-check` checks the last completed scope against the current files;
+manual acceptance, signing and deployment still require the user.
+
+`EVIDENCE` reruns approved checks and both reviews once per milestone.
+Missing browser approval or repeated missing proof stops for human input.
+`DECISION` asks Architect to clarify an in-scope repair (twice at most).
+`DEBUG` requires recovery approval. `HUMAN`, `CRITICAL`, legacy `STOP` or
+conflicting replies end the scope and revoke both grants. With recovery,
+the coordinator can ask Debugger for read-only diagnosis after revocation.
 
 ## Debugger
 
@@ -115,7 +144,7 @@ Developer assignment can queue one read-only diagnosis. The run exits; let
 both finish. Resuming requires a `DONE` diagnosis with a `PASS:` explanation.
 A repeated check failure or repeated review findings, split
 PASS/FIX or five unsuccessful Developer repairs trigger exclusive Debugger
-edits. STOP, conflicting labels or `EVIDENCE:` require intervention. Allow
+edits. Allow
 up to five Debugger assignments starting within an hour per milestone. The
 controller stops after two attempts if the latest failure or implementation
 has not changed. Markdown and `docs/` edits alone do not count as progress.
@@ -136,10 +165,10 @@ Missing tools or output stop the run. This is a host check with network access.
 Once the previous process has exited and workers are idle, use
 `python3 .herdr/rescue.py recover` in Verify. This reconciles the original
 turns, restores only a missing Developer grant for an open recovery roadmap
-and runs it. From Debugger, `/recover` only reconciles so the session can
+and starts the coordinator. From Debugger, `/recover` allows the session to
 return to idle before assignment. A deliberate pause requires `resume`.
 For pending permission changes or unknown grants, inspect and use `close`.
-After closure, obtain fresh approval with `--verify-first` for existing work.
+After closure, obtain fresh approval with `/verifyfirst` for existing work.
 
 For a tool defect outside the app, close all scopes and authorize **one**
 file from Verify. Review the change before executing any modified tool:

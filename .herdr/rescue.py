@@ -76,6 +76,8 @@ def control(action, target=None):
         if (action != "recover" or not state.get("app") or not state.get("roadmap", {}).get("recover")
                 or state.get("writer", "Developer") != "Developer" or state["roadmap"].get("blocked")):
             raise ValueError("Need an open approved recovery roadmap; no new scope granted")
+        if any(team.api("get", f"session/{sid}/permission") for sid in sessions.values()):
+            raise ValueError("Check pending permission requests before recovery")
         if not developer.get("permissions"):
             state["pending"] = state["app"]
             team.save(state)
@@ -97,11 +99,17 @@ def main():
         return status()
     control(args.action, args.target)
     if args.action == "recover":
-        if os.getenv("OPENCODE_SESSION_ID"):
-            print("Reconciled. Return to Architect or Verify and run the roadmap once Debugger is idle.")
-        else:
-            import orchestrator
-            orchestrator.run()
+        import coordinator
+        import orchestrator as team
+        with team.locked() as state:
+            plan = state.get("roadmap", {})
+            if not plan.get("recover") or state["paused"] or state.get("pending") or plan.get("blocked"):
+                raise ValueError("Recovery scope changed; check status")
+            state["watch"] = plan.setdefault("id", team.uuid.uuid4().hex)
+            state.pop("scheduler_error", None)
+            team.save(state)
+        coordinator.launch()
+        print("Reconciled. Coordinator requested; finish this turn so work can continue.")
     elif args.action == "tools":
         print("Exclusive maintenance:", args.target, "— close from Verify when idle")
 

@@ -37,6 +37,13 @@
       {"action":"shell","resource":"python3 .herdr/orchestrator.py close","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py send *","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py check","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py start","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py relay","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py messages","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py incidents","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py usage","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py release-check","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/orchestrator.py verifyfirst *","effect":"ask"},
       {"action":"shell","resource":"python3 .herdr/orchestrator.py approve *","effect":"ask"}
     ]},
     "debugger": {"permissions":[
@@ -51,6 +58,11 @@
       {"action":"question","resource":"*","effect":"allow"},
       {"action":"shell","resource":"git status","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/rescue.py status","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py relay","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py messages","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py incidents","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py usage","effect":"allow"},
+      {"action":"shell","resource":"python3 .herdr/coordinator.py release-check","effect":"allow"},
       {"action":"shell","resource":"python3 .herdr/rescue.py pause","effect":"ask"},
       {"action":"shell","resource":"python3 .herdr/rescue.py recover","effect":"ask"},
       {"action":"shell","resource":"python3 scripts/verify.py","effect":"ask"}
