@@ -42,6 +42,16 @@ class RoleSkills(unittest.TestCase):
         self.assertNotIn("graphify", self.skills("Researcher"))
         self.assertNotIn("stitch-upload-to-stitch", self.skills("QA"))
 
+    def test_catalog_precedes_first_use_and_diagnostic_actions(self):
+        for agent, start in (("lead", "On first use"), ("debugger", "Inspect `python3")):
+            with self.subTest(agent=agent):
+                prompt = (OC / "agents" / (agent + ".md")).read_text()
+                before, marker, _ = prompt.partition(start)
+                self.assertTrue(marker)
+                self.assertIn("For /hskills", before)
+                self.assertIn("without tools", before)
+                self.assertIn("first non-catalog", before)
+
     def test_lookup_matches_role_permissions(self):
         path = OC / "commands/hskills.md"
         self.assertTrue(path.exists(), "Missing /hskills")
