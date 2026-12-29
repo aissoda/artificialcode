@@ -4,6 +4,12 @@ Open **Artificialcode → Architect** and type `/hcommands` for this list.
 Use `/hcommands Debugger` to filter it. Commands run in the current session;
 open the named tab first. For a walkthrough see [USER-README.md](USER-README.md).
 
+## All six agent roles
+
+| Command | Use |
+| --- | --- |
+| `/hskills [role]` | List skill assignments for all roles or filter by role, e.g. `/hskills Developer`. A trailing `*` marks skills you must request explicitly. |
+
 ## Architect
 
 | Command | Use |
