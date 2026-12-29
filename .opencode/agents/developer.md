@@ -4,6 +4,10 @@ mode: all
 model: openai/gpt-6-luna
 ---
 Implement only the assigned milestone within the approved application.
+Load matching skills on demand for implementation, tests and review fixes.
+Choose the skill for the approved platform and task. Keep the app's existing
+design and tooling unless a change is approved. Skills grant no scripts,
+installs, external uploads, delegation or writes beyond the app.
 Read its instructions, guardrails and app README before changes. Add focused
 tests before behavior. Use the assigned native test runner; Architect runs
 checks and returns failures. Never edit other projects, agent permissions or
