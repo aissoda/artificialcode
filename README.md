@@ -15,6 +15,21 @@ for a trusted Chrome harness. Verify, Git and Runtime are utility shells.
 `/project`, `/status`, `/pause`,
 `/resume`, `/delegate`, `/review` and `/handoff` are available in Architect.
 
+### Find a skill
+
+Type `/hskills` in Architect for the [role catalog](.opencode/commands/hskills.md),
+or `/hskills Developer` to filter it. Other filters are Architect, Researcher,
+Reviewer, QA and Debugger. Use the task brief to request a specific skill:
+“Use `gestures` for the approved swipe interaction.” A trailing `*` means
+explicit request only. Verify, Git and Runtime are shells.
+
+Roles load relevant guidance on demand. The catalog maps 75 IDs from this
+machine. Other installations need their own skills and plugins. New IDs
+require an explicit role assignment. Skill access preserves existing
+restrictions on files, commands, delegation, network and external services.
+The local runtime blocks the built-in `browser` skill; QA uses evidence
+from the approved harness. No skill authorizes a new test run or upload.
+
 ## Set up a clone
 
 Use a POSIX host with Python 3.9+, Git, OpenCode V2 and Herdr Desktop with
