@@ -2,10 +2,12 @@
 
 New here? Read the [user guide](USER-README.md) for the full walkthrough from
 setup through a reviewed, release-ready app.
+Type `/hcommands` in Architect for [commands by role](commands.md).
+Use `/verifyfirst` when resuming existing work after closure.
 
 Open Herdr Desktop and select **Artificialcode → Architect**. Describe the
 app there. Approve the design and allow the scoped `approve` command once.
-Architect runs the approved milestones in order. Failed checks go back to
+A local background coordinator runs approved milestones in order. Failed checks go back to
 Developer; passing checks go to QA and Reviewer. Researcher handles public
 questions. For stalls, open **Debugger** and use `/debug-status` or `/debug-herdr`.
 Approve `--recover` for automated escalation and `--browser tests/recovery.html`

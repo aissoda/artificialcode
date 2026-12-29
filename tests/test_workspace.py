@@ -86,13 +86,25 @@ class Workspace(unittest.TestCase):
             self.assertFalse(any(r["action"] in ("shell", "edit", "subagent")
                                  and r["effect"] != "deny" for r in rules))
 
+    def test_extra_opencode_tab_allowed_with_all_roles(self):
+        sys.path.insert(0, str(ROOT / ".herdr"))
+        self.addCleanup(sys.path.pop, 0)
+        from bootstrap import missing, ROLES
+        tabs = [{"name": name} for name in [*ROLES, "Verify", "Git"]]
+        tabs.append({"name": "Personal", "terminals": [{"app": "opencode"}]})
+        space = dict(name="Artificialcode", folder=str(ROOT), machine=None, tabs=tabs)
+        self.assertEqual(missing([space])[1], ["Runtime"])
+        tabs.append({"name": "Runtime"})
+        self.assertEqual(missing([space])[1], [])
+
     def test_renamed_developer(self):
         sys.path.insert(0, str(ROOT / ".herdr"))
         self.addCleanup(sys.path.pop, 0)
-        from bootstrap import missing
-        tab = {"name": "Work", "terminals": [{"app": "opencode"}]}
+        from bootstrap import missing, TABS
+        tabs = [{"name": name} for name in TABS if name != "Developer"]
+        tabs.append({"name": "Work", "terminals": [{"app": "opencode"}]})
         with self.assertRaises(ValueError):
-            missing([dict(name="Artificialcode", folder=str(ROOT), machine=None, tabs=[tab])])
+            missing([dict(name="Artificialcode", folder=str(ROOT), machine=None, tabs=tabs)])
 
     def test_release_checks(self):
         app = self.repo / "applications/waktu/app"

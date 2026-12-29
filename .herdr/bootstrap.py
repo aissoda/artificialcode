@@ -28,7 +28,7 @@ def missing(spaces):
     names = {t["name"] for t in current["tabs"]} if current else set()
     if current and any(sum(t["name"] == n for t in current["tabs"]) > 1 for n in TABS):
         raise ValueError("Ambiguous duplicate tab names")
-    if current and any(
+    if current and set(ROLES).difference(names) and any(
         term.get("app") == "opencode"
         for tab in current["tabs"] if tab["name"] not in TABS
         for term in tab.get("terminals", [])

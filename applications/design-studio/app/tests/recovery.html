@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Studio recovery checks</title>
+<style>body{font:16px system-ui;max-width:720px;margin:48px auto;padding:0 20px;color:#24243a}button{padding:10px 16px}pre{white-space:pre-wrap;background:#f3f3f7;padding:16px;border-radius:8px}</style>
+<h1>Open Studio · Recovery harness</h1>
+<p>Runs isolated recovery, deep Open, and design-system checks against temporary in-memory storage. Click Run; PASS lines or a FAIL reason appear below.</p>
+<button id="run">Run browser recovery checks</button>
+<pre id="output" aria-live="polite">Not run</pre>
+<script type="module" src="./recovery-browser.js"></script>
+</html>

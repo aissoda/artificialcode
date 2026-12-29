@@ -103,13 +103,17 @@ approval flow.
 
 ## 3. Build, check and review
 
-After approval, stay in Architect. It starts this command once for the list:
+Type `/hcommands` for the [command list by role](commands.md).
+After approval, Architect starts this command once for the list:
 
 ```sh
-python3 .herdr/orchestrator.py run
+python3 .herdr/coordinator.py start
 ```
 
-The controller waits for workers and moves through the list in order.
+The local coordinator runs in the background and moves through the list in order.
+Architect remains available. Use `/status` to follow progress, `/incidents`
+for blockers and `/usage` for recorded worker tokens. After a restart, use
+`/resume` for an open roadmap. No global service is installed.
 You can follow along in their tabs. Leave those sessions and app files
 alone while it runs so the reviews match the tested code.
 
@@ -140,7 +144,7 @@ alone while it runs so the reviews match the tested code.
    approving another run. Keep test outputs in temporary storage.
 
 For web apps, include browser tests in the approved native suite using
-available tools. `run` launches an installed Chrome or Chromium for an
+available tools. The controller launches an installed Chrome or Chromium for an
 explicitly approved `--browser` check. It never installs a browser.
 Ask for browser evidence and check any remaining flows manually.
 
@@ -178,7 +182,8 @@ Before calling the project shippable, confirm that:
 - you have run the app and checked the user-facing result yourself.
 
 Confirm the roadmap closed, or ask Architect to close a manual scope. `close` revokes both
-writers' access and clears tasks and checks. It keeps the latest local recovery note and does not
+writers' access and clears active tasks. Local history retains evidence and
+the remaining criteria. `/release-check` checks for file drift. Closing does not
 delete the app or its handoff. If you run it yourself for recovery, use the
 **Verify** shell:
 
@@ -211,8 +216,8 @@ the additional release and Android-test assembly.
 For an existing web app with a trusted browser harness, a Verify example is:
 
 ```sh
-python3 .herdr/orchestrator.py approve my-app node 'Restore saved entries after restart' --verify-first --recover --browser tests/recovery.html
-python3 .herdr/orchestrator.py run
+python3 .herdr/orchestrator.py verifyfirst my-app node 'Restore saved entries after restart' --recover --browser tests/recovery.html
+python3 .herdr/coordinator.py start
 ```
 
 The browser option runs the named page under `app/` after every passing native
@@ -228,28 +233,30 @@ revokes the previous writer first, then reruns checks and both reviews after
 a fix. Up to five Debugger assignments can start within one hour per milestone;
 unchanged failures stop earlier. Normal model usage applies.
 
+**To consult Debugger**, type `/debug <symptom>` in Architect. The reply
+returns automatically. In either tab, `/relay <finding>` contacts the other
+role. Use `/messages` to check delivery. Messages cannot authorize changes.
+
 **If Architect stalls**, open **Debugger**. Use `/debug-status` to see active
 workers and permissions, `/debug-herdr` for coordination, `/debug-project` for
 app failures or `/debug` for general diagnosis. `/recover` reconciles an idle
-approved recovery scope. Once Debugger is idle and the previous run has exited,
-use `python3 .herdr/orchestrator.py run` in Verify. To reconcile and continue
+approved recovery scope and restarts the coordinator. To reconcile and continue
 directly from Verify, use `python3 .herdr/rescue.py recover`. See
 [maintenance and recovery](.herdr/README.md#debugger) for interrupted grants.
 
 - To stop starting new work, use `/pause` in Architect (or
   `python3 .herdr/orchestrator.py pause`); `/resume` continues the same
   approved scope. In Verify, use `python3 .herdr/orchestrator.py resume`
-  then `python3 .herdr/orchestrator.py run` if the previous run stopped.
+  then `python3 .herdr/coordinator.py start` if the previous run stopped.
   Pause leaves the edit grant active. After closure a new approval is required.
-- If a wait times out, Herdr checks the worker and can retry the wait twice.
+- The background coordinator checks worker activity independently of Architect.
   It matches the original reply even after follow-up messages. If the run
   exits, ask Architect to check `status` and continue the active roadmap
-  with `run` once confirmed. Avoid resending work or copying replies.
+  with `/resume` once confirmed. Avoid resending work or copying replies.
   If delivery remains unconfirmed, inspect the worker tab and use `close`
   from Verify only after all workers stop.
-- If the scope already closed, tell Architect: **“Show me the remaining
-  milestones for approval. Use `--verify-first` to check the current files
-  before assigning more edits.”** The first milestone starts with tests,
+- If the scope already closed, type `/verifyfirst my-app` in Architect.
+  Review and approve the remaining criteria. The first milestone starts with tests,
   then QA and review on success. The normal repair limit still applies.
 - `docs/history.md` holds reviewed decisions shared through Git. Architect
   reads it on first use, but it is context, not approval for new work. Raw

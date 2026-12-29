@@ -39,7 +39,7 @@ def status():
                                         for tab in space["tabs"]})
 
 
-def control(action, target=None):
+def control(action, target=None, *, watch=False):
     import orchestrator as team
     with team.locked() as state:
         sessions = state["sessions"]
@@ -76,6 +76,8 @@ def control(action, target=None):
         if (action != "recover" or not state.get("app") or not state.get("roadmap", {}).get("recover")
                 or state.get("writer", "Developer") != "Developer" or state["roadmap"].get("blocked")):
             raise ValueError("Need an open approved recovery roadmap; no new scope granted")
+        if any(team.api("get", f"session/{sid}/permission") for sid in sessions.values()):
+            raise ValueError("Check pending permission requests before recovery")
         if not developer.get("permissions"):
             state["pending"] = state["app"]
             team.save(state)
@@ -85,6 +87,10 @@ def control(action, target=None):
             state.pop("pending")
         team.verify_writer(state, "Developer", developer)
         state.pop("incident", None)
+        if watch:
+            # Bind scheduling to the same approval while its lock is held.
+            state["watch"] = state["roadmap"].setdefault("id", team.uuid.uuid4().hex)
+            state.pop("scheduler_error", None)
         team.save(state)
 
 
@@ -95,13 +101,11 @@ def main():
     args = parser.parse_args()
     if args.action == "status":
         return status()
-    control(args.action, args.target)
+    control(args.action, args.target, watch=args.action == "recover")
     if args.action == "recover":
-        if os.getenv("OPENCODE_SESSION_ID"):
-            print("Reconciled. Return to Architect or Verify and run the roadmap once Debugger is idle.")
-        else:
-            import orchestrator
-            orchestrator.run()
+        import coordinator
+        coordinator.launch()
+        print("Reconciled. Coordinator requested; finish this turn so work can continue.")
     elif args.action == "tools":
         print("Exclusive maintenance:", args.target, "— close from Verify when idle")
 
