@@ -115,6 +115,67 @@ class Roadmap(unittest.TestCase):
         self.cli("approve", "demo", "python", *milestones)
         self.assertTrue(self.permissions)
 
+    def test_timeout_records_failure_and_kills_test_children(self):
+        import time
+        self.approve("Totals")
+        (self.tests / "test_hang.py").write_text(
+            "import sys, subprocess, time\n"
+            "print('FAIL: hanging service', flush=True)\n"
+            "subprocess.Popen([sys.executable, '-c', "
+            "\"import time; time.sleep(1); open('../../../leak','w').close()\"])\n"
+            "time.sleep(1.5)\n")
+        with patch.object(team, "CHECK_TIMEOUT", 0.5, create=True):
+            self.assertEqual(team.check(self.state), 124)
+        check = self.state["verification"]
+        self.assertIn("timed out", check["detail"])
+        self.assertIn("hanging service", check["detail"])
+        time.sleep(1)
+        self.assertFalse((self.file.parent / "leak").exists())
+
+    def test_coordinator_keeps_pause_available_during_verification(self):
+        import coordinator as c
+        self.approve("Totals")
+        c.start(self.state)
+        c.tick()
+        self.finish()
+        (self.tests / "test_lock.py").write_text(
+            "import fcntl, json, pathlib\n"
+            "path = pathlib.Path('../../../team.json')\n"
+            "with path.with_suffix('.lock').open('a') as lock:\n"
+            "    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    path.write_text(json.dumps(dict(json.loads(path.read_text()), paused=True)))\n")
+        c.tick()
+        self.assertTrue(self.state["paused"])
+        self.assertEqual(self.state["verification"]["exit"], 0)
+        self.assertIsNone(c.tick())
+        self.assertFalse(self.pending)
+
+    def test_watched_work_precedes_queued_advisory(self):
+        import coordinator as c
+        self.approve("Totals")
+        state = self.state
+        c.enqueue(state, "Architect", "Earlier note")
+        c.start(state)
+        c.tick()
+        self.assertEqual(self.pending, ["Developer"])
+        self.assertEqual(self.state["mail"][0]["status"], "queued")
+
+    def test_transport_interruption_resumes_reserved_prompt_once(self):
+        import coordinator as c
+        self.approve("Totals")
+        c.start(self.state)
+        def interrupt(method, path, *args, **kwargs):
+            result = self.api(method, path, *args, **kwargs)
+            if path.endswith("/prompt"):
+                raise team.TransportError("OpenCode post session/ses_Developer/prompt: exit 1")
+            return result
+        with patch.object(team, "api", interrupt), patch.object(c.time, "sleep",
+                side_effect=[None, StopIteration]), self.assertRaises(StopIteration):
+            c.serve()
+        self.assertEqual(len(self.jobs), 1)
+        self.assertEqual(self.pending, ["Developer"])
+        self.assertNotIn("scheduler_error", self.state)
+
     def test_manual_inspection_gate(self):
         state = dict(self.state, app="demo", runner="python")
         (self.tests / "test_example.py").write_text(

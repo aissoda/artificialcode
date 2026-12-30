@@ -204,10 +204,9 @@ def tick():
             if plan.get("blocked") and not team.running(state):
                 team.close(state, active, plan["blocked"])
                 return 0
-        if not team.running(state) and state.get("writer") != "Debugger":
-            if mail(state, active):
-                return 3
         if not watching:
+            if not team.running(state) and state.get("writer") != "Debugger" and mail(state, active):
+                return 3
             return None
         for key, task in list(state["tasks"].items()):
             if task["status"] not in ("running", "unconfirmed"):
@@ -241,7 +240,28 @@ def tick():
                 return 5
             team.close(state, active, str(error))
             return 0
-        return 3 if action == "wait" else 0
+        if action != "check":
+            return 3 if action == "wait" else 0
+        state["checking"] = uuid.uuid4().hex
+        team.save(state)
+
+    # The runner lock still excludes other schedulers. Allow pause and status
+    # during slow tests. Commit only evidence for this exact checkpoint.
+    failure = None
+    try:
+        team.check(state, active, persist=False)
+    except team.RoadmapBlocked as error:
+        failure = str(error)
+    with team.locked() as latest:
+        if latest.get("checking") != state["checking"] or latest.get("watch") != state["watch"]:
+            return 0
+        latest.pop("checking")
+        if failure:
+            latest["roadmap"]["blocked"] = failure
+        else:
+            latest["verification"] = state["verification"]
+        team.save(latest)
+    return 0
 
 
 def serve():
@@ -258,8 +278,9 @@ def serve():
                 time.sleep(delay)
             except (OSError, subprocess.SubprocessError, KeyError, ValueError) as error:
                 failures += 1
-                if failures < 3 and isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
-                    time.sleep(3)
+                if failures < 6 and isinstance(error, (TimeoutError, subprocess.TimeoutExpired,
+                                                        team.TransportError, ConnectionError)):
+                    time.sleep(min(30, 2 ** failures))
                     continue
                 with team.locked() as state:
                     # Subprocess exceptions may include the complete prompt.

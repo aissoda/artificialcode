@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ from urllib.parse import urlencode
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = json.loads(Path(__file__).with_name("workspace.json").read_text())
 STATE = ROOT / ".workspace/sessions/team.json"
+CHECK_TIMEOUT = 600
 
 
 def binary(name):
@@ -35,10 +37,13 @@ def api(method, path, body=None, *, page=False):
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
     if result.returncode:
         # API output can echo prompt data into persisted recovery reports.
-        raise ValueError(f"OpenCode {method} {path}: exit {result.returncode}")
-    if (method == "patch" or path.endswith("/agent")) and not result.stdout.strip():
+        raise TransportError(f"OpenCode {method} {path}: exit {result.returncode}")
+    if (method == "patch" or path.endswith(("/agent", "/model"))) and not result.stdout.strip():
         return None  # HTTP 204
-    response = json.loads(result.stdout)
+    try:
+        response = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise TransportError(f"OpenCode {method} {path}: invalid response") from error
     return response if page else response["data"]
 
 
@@ -134,6 +139,10 @@ def grants(name, role):
 def running(state):
     return [t["role"] for t in state["tasks"].values()
             if t["status"] in ("running", "unconfirmed")]
+
+
+class TransportError(ValueError):
+    """A failed OpenCode request; a persisted prompt may still have arrived."""
 
 
 class RoadmapBlocked(ValueError):
@@ -278,6 +287,8 @@ def verify_writer(state, role, session):
 def inspect_session(state, role):
     try:
         session = validate(state, role)
+    except TransportError:
+        raise
     except ValueError as error:
         raise RoadmapBlocked(f"Cannot verify {role}: {error}") from error
     if session.get("permissions"):
@@ -514,7 +525,7 @@ def has_pass(runner, output):
     return runner == "waktu"  # Gradle reports success via its exit status.
 
 
-def check(state, active=()):
+def check(state, active=(), *, persist=True):
     if (not state.get("app") or state.get("pending") or state["paused"]
             or state.get("maintenance") or any(role in running(state) or state["sessions"][role] in active
                                               for role in ("Developer", "Debugger"))):
@@ -526,12 +537,21 @@ def check(state, active=()):
            "python": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
            "waktu": [sys.executable, str(ROOT / "scripts/verify.py"), "waktu"]}[state["runner"]]
     state.pop("verification", None)
-    save(state)
+    if persist:
+        save(state)
     inputs = snapshot(state)
-    result = subprocess.run(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, errors="replace", timeout=600)
-    output = result.stdout
-    code = result.returncode
+    with subprocess.Popen(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace", start_new_session=True) as proc:
+        try:
+            output, _ = proc.communicate(timeout=CHECK_TIMEOUT)
+            code = proc.returncode
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            output, _ = proc.communicate()
+            code = 124
     if not code and not has_pass(state["runner"], output):
         code = 1
         output += "\nERROR: No passing tests reported; check discovery and skips."
@@ -540,6 +560,8 @@ def check(state, active=()):
         start = next((i for i, line in enumerate(lines) if re.search(
             r"FAIL|ERROR|not ok|✖|AssertionError|Error:", line)), max(0, len(lines)-8))
         detail = "\n".join(lines[start:start+12])[:440] or "No test output"
+        if code == 124:
+            detail = f"Check timed out after {CHECK_TIMEOUT}s. {detail}"
     else:
         detail = " ".join(line.strip() for line in lines if re.search(
             r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
@@ -555,7 +577,8 @@ def check(state, active=()):
     if inputs != snapshot(state):
         raise RoadmapBlocked("Project changed during verification; inspect and recheck")
     state["verification"] = {"command": cmd, "exit": code, "detail": detail, "snapshot": inputs}
-    save(state)
+    if persist:
+        save(state)
     if "roadmap" not in state:
         print("\n".join(lines[-40:]))
         print("Verification exit:", code)
@@ -692,6 +715,8 @@ def step(state, active):
             raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
         context = result["role"] + ": " + result["report"].partition("\n")[2][:160]
     if "verification" not in state:
+        if state.get("watch"):
+            return "check"
         check(state, active)
         return "continue"
     verified = state["verification"]
@@ -858,6 +883,13 @@ def main():
         elif args.action == "check":
             return check(state, active)
         elif args.action == "close":
+            if state.get("checking"):
+                import coordinator
+                try:
+                    with coordinator.exclusive():
+                        state.pop("checking")
+                except BlockingIOError as error:
+                    raise ValueError("Verification running; pause before closing") from error
             close(state, active)
         elif args.action in ("pause", "resume"):
             state["paused"] = args.action == "pause"

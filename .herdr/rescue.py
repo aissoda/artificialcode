@@ -16,7 +16,8 @@ def status():
         raise ValueError("Missing or unsafe registry; inspect Desktop and bootstrap")
     state = json.loads(registry.read_text())
     summary = {key: state[key] for key in ("app", "runner", "paused", "pending", "writer",
-                                         "maintenance", "incident", "last_recovery") if key in state}
+                                         "maintenance", "incident", "scheduler_error", "last_recovery") if key in state}
+    summary["verification_in_progress"] = bool(state.get("checking"))
     plan = state.get("roadmap")
     if plan:
         summary.update(milestone=plan["index"]+1, recover=plan.get("recover", False),
