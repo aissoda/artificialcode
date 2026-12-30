@@ -17,11 +17,15 @@ Waktu's Android project is `applications/waktu/app/`.
   external providers, dependency installs, pushes and deployments. Never
   switch from a failed free model to paid inference without approval.
 - In Herdr allow up to two independent workers, otherwise one. Use focused
-  briefs and failure excerpts. Use the coordinator for approved milestones: red checks
-  return to Developer; green checks go to QA and Reviewer. Reassess after two
-  repairs, allow five per milestone, then escalate if unresolved. With explicit
-  `--recover`, Debugger takes exclusive repairs on repeat failures or split
-  PASS/FIX verdicts. Missing evidence requires a check. Direct Herdr diagnosis
+  briefs and failure excerpts. Bundle scoped edits, tests, browser checks and
+  exclusive recovery as applicable in one plan approval. For coordinated work,
+  Debugger reviews conflicts and failures read-only at maximum reasoning before
+  Architect decides all in-scope design changes and repairs. Change strategy
+  on repeats. Allow five Developer repairs per milestone; only with `--recover`
+  may Architect assign exclusive Debugger repairs (five starts in one hour).
+  Recheck after repairs. Require both QA and Reviewer on green checks.
+  Missing evidence requires a check. Defer human-only testing to the final
+  checklist immediately before explicit user sign-off. Direct Herdr diagnosis
   is available in Debugger; never infer permissions from task reports.
 - Before editing an app, read its `agent/AGENTS.md`, `agent/guardrails.md`
   and `app/README.md`. Keep operating instructions and tools in `agent/`;

@@ -24,7 +24,8 @@ class Team(unittest.TestCase):
         self.assertEqual(list(self.team.ROLES),
                          ["Architect", "Developer", "Researcher", "Reviewer", "QA", "Debugger"])
         self.assertEqual([v["model"].split("#")[1] for v in self.team.ROLES.values()],
-                         ["high", "medium", "low", "high", "medium", "high"])
+                         ["high", "medium", "low", "high", "medium", "max"])
+        self.assertEqual(self.team.ROLES["Debugger"]["model"], "openai/gpt-6.3-astra#max")
 
     def test_history_excludes_private_data(self):
         import history

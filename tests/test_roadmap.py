@@ -39,6 +39,7 @@ class Roadmap(unittest.TestCase):
         self.failures = set()
         self.pause_after = None
         self.lost = None
+        self.debug_model = dict(providerID="openai", id="gpt-6.3-astra", variant="max")
 
     @property
     def state(self):
@@ -76,6 +77,7 @@ class Roadmap(unittest.TestCase):
         else:
             return dict(id=sid, location=dict(directory=str(team.ROOT)),
                         agent=team.ROLES[role]["agent"],
+                        model=self.debug_model if role == "Debugger" else {},
                         permissions={"Debugger": self.debug_permissions,
                                      "Developer": self.permissions}.get(role, []))
 
@@ -91,7 +93,10 @@ class Roadmap(unittest.TestCase):
             role = task["role"]
             if task["status"] != "running" or role not in self.pending:
                 continue
-            if role in ("Developer", "Debugger"):
+            if role == "Debugger" and "-C" in key:
+                self.assertFalse(self.debug_permissions)
+                evidence = "FIX: prefer integer cents"
+            elif role in ("Developer", "Debugger"):
                 if role == "Debugger":
                     self.assertTrue(self.debug_permissions)
                 passed = key not in self.failures
@@ -103,9 +108,13 @@ class Roadmap(unittest.TestCase):
                     evidence = "Strategy: trace rounding at input. " + evidence
             else:
                 evidence = "PASS: totals covered"
-            text = self.replies.get(key, f"DONE {key}\n{evidence}")
+            if role == "Architect":
+                evidence = "FIX: preserve the existing API"
+            header = "BLOCKED" if role == "Architect" or "-C" in key else "DONE"
+            text = self.replies.get(key, f"{header} {key}\n{evidence}")
             self.messages[role] = [
                 dict(type="assistant", finish="stop", agent=team.ROLES[role]["agent"],
+                     model=self.debug_model if role == "Debugger" else {},
                      content=[dict(type="text", text=text)]),
                 dict(type="user", id=task["message"])]
             if key == self.pause_after:
@@ -896,8 +905,106 @@ class Roadmap(unittest.TestCase):
             if "roadmap" not in self.state:
                 break
         self.assertEqual([r for r, _ in self.jobs], [
-            "Developer", "QA", "Reviewer", "Architect", "Developer", "QA", "Reviewer"])
+            "Developer", "QA", "Reviewer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
+        self.assertIn("integer cents", self.jobs[4][1])
         self.assertFalse(self.permissions)
+
+    def drive(self):
+        import coordinator as c
+        for _ in range(60):
+            if self.pending:
+                self.finish()
+            c.tick()
+            if "roadmap" not in self.state:
+                return self.state["history"][-1]
+        self.fail("roadmap stalled")
+
+    def test_check_failure_and_exclusive_writer_conflict_need_review_and_ruling(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        self.failures.add("M1-D0")
+        self.replies.update({"M1-A0": "BLOCKED M1-A0\nDEBUG: trace serialization",
+                             "M1-X1": "BLOCKED M1-X1\nDECISION: rounding?",
+                             "M1-A1": "BLOCKED M1-A1\nFIX: round cents once"})
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual([r for r, _ in self.jobs], [
+            "Developer", "Debugger", "Architect", "Debugger", "Debugger", "Architect",
+            "Developer", "QA", "Reviewer"])
+        self.assertIn("trace serialization", self.jobs[3][1])
+        self.assertIn("round cents once", self.jobs[6][1])
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_three_distinct_conflicts_can_progress(self):
+        import coordinator as c
+        self.approve("Total")
+        for n in range(3):
+            self.replies[f"M1-D{n}"] = f"BLOCKED M1-D{n}\nDECISION: currency {n}?"
+            self.replies[f"M1-A{n}"] = f"BLOCKED M1-A{n}\nFIX: choose currency {n}"
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual(len(record["incidents"]), 3)
+        self.assertIn("choose currency 2", record["incidents"][-1])
+
+    def test_repeat_needs_changed_strategy_and_preserves_remaining(self):
+        import coordinator as c
+        self.approve("Total", "Export", "--recover")
+        self.failures.update(["M1-D0", "M1-D1", "M1-D2"])
+        c.start(self.state)
+        record = self.drive()
+        self.assertIn("strategy", record["outcome"].lower())
+        self.assertEqual(c.report(self.state, "incidents")["remaining"], ["Total", "Export"])
+        self.assertEqual([r for r, _ in self.jobs].count("Developer"), 2)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_conflict_refuses_downgraded_model_and_invalid_advice(self):
+        import coordinator as c
+        self.approve("Total")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: rounding?"
+        c.start(self.state)
+        c.tick()
+        self.finish()
+        c.tick()
+        self.assertEqual(self.pending, ["Debugger"])
+        self.finish()
+        self.messages["Debugger"][0]["model"] = dict(self.debug_model, variant="high")
+        record = self.drive()
+        self.assertIn("model", record["outcome"].lower())
+        self.assertNotIn("Architect", [r for r, _ in self.jobs])
+        self.assertFalse(self.permissions)
+
+    def test_wrong_debugger_model_prevents_conflict_dispatch(self):
+        import coordinator as c
+        self.debug_model["variant"] = "high"
+        self.approve("Total")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: rounding?"
+        c.start(self.state)
+        record = self.drive()
+        self.assertIn("model", record["outcome"].lower())
+        self.assertEqual(len(self.jobs), 1)
+
+    def test_final_manual_list_deduplicated_across_reviews_and_milestones(self):
+        import coordinator as c
+        self.approve("Total", "Export")
+        self.replies.update({"M1-Q0": "DONE M1-Q0\nPASS: tests\nMANUAL: Check screen reader",
+                             "M1-V0": "DONE M1-V0\nPASS: checked\nMANUAL: check  screen reader",
+                             "M2-Q0": "DONE M2-Q0\nPASS: saved\nMANUAL: Try real printer"})
+        c.start(self.state)
+        while self.state["roadmap"]["index"] == 0:
+            if self.pending:
+                self.finish()
+            c.tick()
+        self.assertNotIn("screen reader", str(c.report(self.state, "release-check")))
+        self.drive()
+        report = c.report(self.state, "release-check")
+        self.assertTrue(report["candidate"])
+        self.assertEqual(report["manual_tests"], ["Check screen reader", "Try real printer"])
+        self.assertEqual(report["manual_acceptance"], "required")
+        self.assertIn("release-check", self.state["mail"][-1]["text"])
+        (self.tests / "changed.py").touch()
+        self.assertFalse(c.report(self.state, "release-check")["manual_tests"])
 
     def test_coordinator_recovery_starts_from_debugger(self):
         import coordinator as c
@@ -972,8 +1079,8 @@ class Roadmap(unittest.TestCase):
             if "roadmap" not in self.state:
                 break
         self.assertEqual([r for r, _ in self.jobs],
-                         ["Developer", "Architect", "Developer", "QA", "Reviewer"])
-        self.assertIn("approved rounding", self.jobs[2][1])
+                         ["Developer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
+        self.assertIn("approved rounding", self.jobs[3][1])
 
     def test_coordinator_critical_never_restores_missing_access(self):
         import coordinator as c

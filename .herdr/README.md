@@ -39,10 +39,16 @@ python3 .herdr/coordinator.py start
 ```
 
 `start` schedules local work independently of the initiating turn. Use
-`/hcommands` for [commands by role](../commands.md). Failed checks go straight to Developer.
+`/hcommands` for [commands by role](../commands.md). Include scoped edits,
+host tests, applicable browser checks and exclusive recovery in one plan approval.
+For every coordinated repair or design conflict, Debugger first recommends a
+resolution read-only (`C`), then Architect decides the in-scope change (`A`).
+The coordinator checks the registered Debugger session and reply against
+`openai/gpt-6.3-astra#max`. Existing tabs keep their model; select that model
+and variant before starting. Unavailable or mismatched review stops the run.
 Green checks trigger parallel QA and Reviewer tasks. Both must return `DONE ID`
 then `PASS: evidence`. `BLOCKED ID` then `FIX: defect` requests a repair;
-`STOP: reason` or malformed reports require intervention. Five repairs per
+`STOP: reason` or malformed reports require intervention. Five Developer repairs per
 milestone, with a `Strategy:` explanation on repair three. Success and terminal
 blockers revoke access. Errors contacting workers or running tools can leave
 access active: inspect `status` and the tabs before continuing or closing.
@@ -96,7 +102,11 @@ The `wait` endpoint is experimental in OpenCode V2. Avoid unattended retries.
 file lock serializes schedulers and foreground runs. No login hook is installed.
 After a restart use `/resume`. The coordinator checks the original message
 ID, never resends an uncertain prompt and waits for idle recipients. A slow
-Developer can get one read-only diagnosis with approved recovery. Check
+Developer can get one read-only diagnosis with approved recovery. Transient
+transport failures get up to five retries with backoff. Native tests run outside
+the registry lock so pause and status remain available. After ten minutes a
+hung check's process group is killed and exit 124 enters the repair workflow.
+Direct advisories wait for the watched roadmap to finish. Check
 `/incidents` if scheduling stops; never assume a stopped process revoked grants.
 
 `/relay` arms one direct Architect or Debugger turn. Only a final `HERDR: `
@@ -108,13 +118,19 @@ steps by role and milestone, excluding chat, mailbox and missing usage.
 No cost reduction is guaranteed. The ignored registry retains up to 20 closed
 roadmaps and recent messages. History records evidence, never authority.
 `/release-check` checks the last completed scope against the current files;
-manual acceptance, signing and deployment still require the user.
+QA and Reviewer append `MANUAL: action and expected outcome` lines for
+human-only checks. These are deduplicated across the roadmap and presented
+only for a current candidate, immediately before explicit sign-off.
+Manual acceptance, signing and deployment still require the user.
 
 `EVIDENCE` alone reruns approved checks and both reviews once per milestone.
 When the other reviewer requests action, that action gets the proof request
 and any repair triggers fresh checks and reviews.
 Missing browser approval or repeated missing proof stops for human input.
-`DECISION` asks Architect to clarify an in-scope repair (twice at most).
+`DECISION` routes in-scope changes through the same review and ruling process.
+There is no separate clarification quota. Architect selects `FIX` for Developer
+or `DEBUG` for exclusive recovery when approved. Neither verdict counts as
+acceptance. The next check and both reviews must pass.
 `DEBUG` requires recovery approval. `HUMAN`, `CRITICAL`, legacy `STOP` or
 conflicting replies end the scope and revoke both grants. With recovery,
 the coordinator can ask Debugger for read-only diagnosis after revocation.
@@ -140,16 +156,17 @@ the controller fails. Check the original worker tab for unconfirmed work.
 `python3 .herdr/rescue.py pause` blocks new work. It leaves active tasks and
 permissions in place. Always confirm revocation after `close`.
 
-Add `--recover` to an approved **roadmap** to enable automatic Debugger use.
+Add `--recover` to an approved **roadmap** to allow exclusive Debugger edits.
 Existing approvals keep their original limits. A third timeout on a lone
 Developer assignment can queue one read-only diagnosis. The run exits; let
 both finish. Resuming requires a `DONE` diagnosis with a `PASS:` explanation.
-A repeated check failure or repeated review findings, split
-PASS/FIX or five unsuccessful Developer repairs trigger exclusive Debugger
-edits. Allow
+Repeated defects and split verdicts prompt Architect to consider exclusive
+recovery. Legacy foreground `run` retains automatic transfer on repeats,
+split PASS/FIX or five unsuccessful repairs. Allow
 up to five Debugger assignments starting within an hour per milestone. The
-controller stops after two attempts if the latest failure or implementation
-has not changed. Markdown and `docs/` edits alone do not count as progress.
+coordinator asks for a different strategy on repeats. Repeating a ruling on
+the same issue and implementation stops the loop. Markdown and `docs/` edits
+alone do not count as progress. `/incidents` preserves outstanding criteria.
 These limits apply when starting assignments; they do not kill running processes.
 The latest recovery finding and report stay in the ignored local registry
 even after close; review them before sharing.

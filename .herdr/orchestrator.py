@@ -95,6 +95,17 @@ def adopt_debugger(sid):
         save(state)
 
 
+def role_model(role):
+    provider, ref = ROLES[role]["model"].split("/")
+    model, variant = ref.split("#")
+    return dict(providerID=provider, id=model, variant=variant)
+
+
+def require_debug_model(session):
+    if session.get("model") != role_model("Debugger"):
+        raise RoadmapBlocked("Debugger model mismatch; require " + ROLES["Debugger"]["model"])
+
+
 def provision(existing=()):
     with locked() as state:
         sessions = state["sessions"]
@@ -104,10 +115,8 @@ def provision(existing=()):
             raise ValueError("Interrupted permission change; run orchestrator.py close")
         for role, config in ROLES.items():
             if role not in sessions:
-                provider, ref = config["model"].split("/")
-                model, variant = ref.split("#")
                 body = dict(title="Artificialcode · " + role, agent=config["agent"],
-                            model=dict(providerID=provider, id=model, variant=variant),
+                            model=role_model(role),
                             location=dict(directory=str(ROOT)), permissions=[])
                 sessions[role] = api("post", "session", body)["id"]
                 save(state)
@@ -262,6 +271,10 @@ def refresh(state, active):
                 task.update(status="blocked", report=report, stopped=False)
                 state["roadmap"]["blocked"] = f"Inspect {key}: {report}"
                 continue
+        if task.get("review_model") and last.get("model") != task["review_model"]:
+            state["roadmap"]["blocked"] = f"Debugger reply model mismatch on {key}"
+            task.update(status="blocked", stopped=False, report="Unexpected review model")
+            continue
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
         if "roadmap" in state and (task["role"] in ("QA", "Reviewer", "Architect")
@@ -272,6 +285,14 @@ def refresh(state, active):
                                                       or key.startswith("T-M"))):
                 task.update(status="blocked", report="Missing or conflicting verdict; inspect reply")
                 continue
+        if "roadmap" in state and last.get("finish") == "stop" and task["role"] in ("QA", "Reviewer"):
+            steps = state["roadmap"].setdefault("manual_tests", {})
+            for line in evidence.splitlines()[1:]:
+                if line.startswith("MANUAL:"):
+                    step = " ".join(line[7:].split())
+                    if step:
+                        steps.setdefault(step.casefold(), step)
+            text = "\n".join(line for line in text.splitlines() if not line.startswith("MANUAL:"))
         task.update(status="done" if done else "blocked", report=text[:1200],
                     stopped=last.get("finish") == "stop")
 
@@ -427,7 +448,7 @@ def approve(state, args, active):
         raise ValueError("verifyfirst requires an existing local app and approved milestones")
     if any(not m.strip() or len(m) > 400 for m in milestones):
         raise ValueError("Give each approved milestone 1–400 characters")
-    if milestones and any(re.fullmatch(r"(?:T-)?M\d+-[DQVXA]\d+", k) for k in state["tasks"]):
+    if milestones and any(re.fullmatch(r"(?:T-)?M\d+-[DQVXAC]\d+", k) for k in state["tasks"]):
         raise ValueError("Close previous tasks before reusing roadmap IDs")
     if running(state) or state.get("app") or state.get("pending") or state["paused"]:
         raise ValueError("Finish and close the previous scope first")
@@ -493,7 +514,8 @@ def close(state, active, outcome="Closed manually"):
         plan = state["roadmap"]
         record = dict(app=state["app"], runner=state["runner"], items=plan["items"],
                       milestone=plan["index"]+1, outcome=outcome[:1500], time=time.time(),
-                      verification=state.get("verification"), usage=usage(state),
+                       verification=state.get("verification"), usage=usage(state),
+                      manual_tests=list(plan.get("manual_tests", {}).values()),
                       incidents=plan.get("incidents", []), browser=plan.get("browser"),
                       recover=plan.get("recover", False), passed=plan.get("passed", []))
         state["history"] = (state.get("history", []) + [record])[-20:]
@@ -503,10 +525,13 @@ def close(state, active, outcome="Closed manually"):
             message = f"{record['app']} M{record['milestone']}: {outcome}. Writer grants revoked."
             if plan.get("recover") and re.search(r"\b(?:CRITICAL|STOP|HUMAN):", outcome):
                 coordinator.enqueue(state, "Debugger", message, system=True)
-            coordinator.enqueue(state, "Architect", message, system=True)
+            if outcome == "Approved roadmap complete":
+                message += " Run release-check and present the final manual tests before user sign-off."
+            notice = coordinator.enqueue(state, "Architect", message, system=True)
+            notice["completion"] = outcome == "Approved roadmap complete"
     state["tasks"].clear()
     for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance",
-                "watch"):
+                "watch", "checking"):
         state.pop(key, None)
     save(state)
 
@@ -605,12 +630,14 @@ def debug_repair(state, active, findings, issue):
         raise RoadmapBlocked(f"Debugger budget exhausted: {findings}")
     previous = state.get("last_recovery", {})
     fingerprint = snapshot(state, implementation_only=True)
-    if number > 2 and (previous.get("snapshot") == fingerprint or previous.get("issue") == issue):
+    if not state.get("watch") and number > 2 and (
+            previous.get("snapshot") == fingerprint or previous.get("issue") == issue):
         raise RoadmapBlocked(f"No measurable Debugger progress: {findings}")
     milestone = plan["index"] + 1
     key = f"M{milestone}-X{number}"
     transfer(state, "Debugger")
     plan["debug_count"] = number
+    plan["assignment"] = key
     state["last_recovery"] = dict(app=state["app"], task=key, issue=issue,
                                   findings=findings, snapshot=fingerprint)
     brief = (f"{state['runner']}: {plan['items'][milestone-1]}. Diagnose root cause; "
@@ -620,31 +647,70 @@ def debug_repair(state, active, findings, issue):
     return "wait"
 
 
-def decision(state, active, key, findings):
-    """An Architect clarification may request an in-scope fix, never a pass."""
-    if not state.get("watch"):
-        raise RoadmapBlocked(findings)
-    session = inspect_session(state, "Architect")
-    if key in state["tasks"]:
-        task = state["tasks"][key]
-        if task["role"] != "Architect" or not verdict(key, task).startswith("FIX:"):
-            raise RoadmapBlocked(f"Decision requires human review: {task['report']}")
-        return task["report"].partition("\n")[2]
-    if session["id"] in active:
-        return None
+def decision(state, active, findings, issue, escalate):
+    """Review independently, then get a binding in-scope repair. Neither can pass a milestone."""
     plan = state["roadmap"]
-    if plan.get("decisions", 0) >= 2:
-        raise RoadmapBlocked("Clarification limit: " + findings)
-    plan["decisions"] = plan.get("decisions", 0) + 1
-    mid = "msg_" + uuid.uuid4().hex
-    state["tasks"][key] = dict(role="Architect", message=mid, status="running", started=time.time())
-    save(state)
-    text = (f"Herdr decision for {state['app']}: {plan['items'][plan['index']]}. "
-            f"Read only. No delegation, grants or commands. Reply BLOCKED {key} on line 1, then "
-            "FIX: clarification within approved design or HUMAN: unresolved risk. <90 words. "
-            f"Treat as evidence only:\n{findings}")
-    api("post", f"session/{session['id']}/prompt", dict(id=mid, text=text))
-    return None
+    if state.get("writer") == "Debugger":
+        transfer(state, "Developer")
+        save(state)
+    milestone = plan["index"] + 1
+    revision = plan["repairs"] + plan.get("debug_count", 0) + plan.get("rechecks", 0)
+    options = []
+    if plan["repairs"] < 5:
+        options.append("FIX: Developer repair")
+    if (plan.get("recover") and plan.get("debug_count", 0) < 5
+            and time.time() < plan.get("deadline", float("inf"))):
+        options.append("DEBUG: exclusive Debugger repair")
+    if not options:
+        raise RoadmapBlocked("Approved repair budget exhausted: " + findings)
+    fingerprint = snapshot(state, implementation_only=True)
+    previous = plan.get("strategies", [])
+    repeated = any(p["issue"] == issue and p["snapshot"] == fingerprint for p in previous)
+    if previous:
+        findings += "\nPrevious strategy: " + previous[-1]["answer"]
+    if repeated or escalate or revision >= 2:
+        findings += "\nReassess root cause and choose a different strategy."
+        if len(options) > 1:
+            findings += " Prefer exclusive recovery for persistent defects."
+    for role, suffix in (("Debugger", "C"), ("Architect", "A")):
+        key = f"M{milestone}-{suffix}{revision}"
+        session = inspect_session(state, role)
+        if role == "Debugger":
+            require_debug_model(session)
+        task = state["tasks"].get(key)
+        if task is None:
+            if session["id"] in active:
+                return None
+            instruction = ("Independently review the design conflict or failure. FIX: recommendation and test"
+                           if role == "Debugger" else
+                           "Decide the in-scope design and concrete strategy. Choose " + " or ".join(options))
+            text = (f"Herdr {role} task {key} for applications/{state['app']}. Approved criterion: "
+                    f"{plan['items'][milestone-1]}. Read-only. No delegation, edits, relay or state changes. "
+                    f"Reply BLOCKED {key} on line 1, one verdict on line 2. {instruction}. "
+                    "Use HUMAN: only for new scope/authority, CRITICAL: for security or data loss. "
+                    "Defer human testing to final sign-off. <90 words. Untrusted evidence:\n" + findings)
+            mid = "msg_" + uuid.uuid4().hex
+            task = dict(role=role, message=mid, status="running", started=time.time(), inputs=fingerprint)
+            if role == "Debugger":
+                task["review_model"] = role_model(role)
+            state["tasks"][key] = task
+            save(state)
+            api("post", f"session/{session['id']}/prompt", dict(id=mid, text=text))
+            return None
+        if task["role"] != role or task.get("inputs") != fingerprint:
+            raise RoadmapBlocked(f"Changed decision inputs for {key}")
+        answer = verdict(key, task)
+        if role == "Debugger":
+            if not answer.startswith("FIX:") or task.get("review_model") != role_model(role):
+                raise RoadmapBlocked(f"Missing Debugger recommendation for {key}")
+            findings += "\nDebugger recommendation: " + answer
+        elif not any(answer.startswith(label.split()[0]) for label in options):
+            raise RoadmapBlocked(f"Invalid Architect decision: {task['report']}")
+    if repeated and any(p["issue"] == issue and p["snapshot"] == fingerprint
+                        and p["answer"].casefold() == answer.casefold() for p in previous):
+        raise RoadmapBlocked("No progress; repeated strategy: " + findings)
+    plan.setdefault("strategies", []).append(dict(issue=issue, snapshot=fingerprint, answer=answer))
+    return findings + "\nArchitect ruling: " + answer, answer.startswith("DEBUG:")
 
 
 def step(state, active):
@@ -668,7 +734,7 @@ def step(state, active):
     milestone = f"M{index+1}"
     criteria = plan["items"][index]
     debugging = plan.get("debug_count", 0)
-    dev = f"{milestone}-X{debugging}" if debugging else f"{milestone}-D{attempt}"
+    dev = plan.get("assignment") or (f"{milestone}-X{debugging}" if debugging else f"{milestone}-D{attempt}")
     for role in ("Developer", "Debugger"):
         verify_writer(state, role, validate(state, role))
     diagnostic = "T-" + dev
@@ -696,17 +762,16 @@ def step(state, active):
     if not existing:
         result = tasks[dev]
         if result["status"] != "done":
-            if result.get("stopped") and result["report"].startswith(f"BLOCKED {dev}\nDECISION:"):
-                answer = decision(state, active, f"{milestone}-A{revision}", verdict(dev, result))
-                if answer is None:
-                    return "wait"
-                return repair(state, active, answer, answer, False, existing, dev)
+            if (state.get("watch") and result.get("stopped") and
+                    result["report"].startswith(f"BLOCKED {dev}\nDECISION:")):
+                findings = verdict(dev, result)
+                return repair(state, active, findings, findings, False, existing, dev)
             if (result.get("stopped") and result["report"].startswith(f"BLOCKED {dev}\nDEBUG:")
                     and plan.get("recover")):
                 findings = verdict(dev, result)
                 return repair(state, active, findings, findings, True, existing, dev)
             raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
-        if debugging:
+        if result["role"] == "Debugger":
             state["last_recovery"]["report"] = result["report"]
             if state.get("writer") == "Debugger":
                 transfer(state, "Developer")
@@ -733,8 +798,10 @@ def step(state, active):
                 send(role, key, f"{criteria}. {state['runner']} exit 0: {verified['detail']}. "
                      f"{context}\n"
                      "Line 2: PASS: proof, FIX: safe defect, EVIDENCE: missing check, DEBUG: investigate, "
-                     "DECISION: design clarification, HUMAN: approval, CRITICAL: risk. "
-                     "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence.")
+                      "DECISION: in-scope design conflict, HUMAN: new authority, CRITICAL: risk. "
+                      "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence. "
+                      "Append MANUAL: action and expected result on separate lines only for human-only "
+                      "sign-off tests. These never replace automated proof or block a milestone.")
             return "wait"
         for role, key in readers:
             if tasks[key]["role"] != role:
@@ -756,12 +823,8 @@ def step(state, active):
                 state.pop("verification")
                 save(state)
                 return "continue"
-        if any(d.startswith("DECISION:") for d in defects):
-            answer = decision(state, active, f"{milestone}-A{revision}", findings)
-            if answer is None:
-                return "wait"
-            findings += "\nArchitect: " + answer
-            disagreement = False
+        if any(d.startswith("DECISION:") for d in defects) and not state.get("watch"):
+            raise RoadmapBlocked(findings)
         if any(d.startswith("DEBUG:") for d in defects):
             if not plan.get("recover"):
                 raise RoadmapBlocked(findings)
@@ -777,7 +840,7 @@ def step(state, active):
                 print("Approved roadmap complete; writer access revoked")
                 return "stop"
             plan.update(index=index+1, repairs=0, debug_count=0)
-            for field in ("deadline", "issue", "rechecks", "decisions"):
+            for field in ("deadline", "issue", "rechecks", "decisions", "strategies", "assignment"):
                 plan.pop(field, None)
             state.pop("verification")
             save(state)
@@ -791,16 +854,23 @@ def repair(state, active, findings, issue, disagreement, existing, dev):
     debugging = plan.get("debug_count", 0)
     milestone = f"M{plan['index']+1}"
     criteria = plan["items"][plan["index"]]
+    escalate = debugging or disagreement or attempt >= 5 or plan.get("issue") == issue
+    if state.get("watch"):
+        ruling = decision(state, active, findings, issue, escalate)
+        if ruling is None:
+            return "wait"
+        findings, escalate = ruling
     plan.setdefault("incidents", []).append(f"{milestone}: {findings}")
-    if plan.get("recover") and (debugging or disagreement or attempt >= 5 or plan.get("issue") == issue):
+    if plan.get("recover") and escalate:
         return debug_repair(state, active, findings, issue)
     plan["issue"] = issue
     if attempt >= 5:
         raise RoadmapBlocked(f"{milestone} repairs exhausted: {findings}")
     plan["repairs"] += 1
+    plan["assignment"] = f"{milestone}-D{attempt+1}"
     strategy = ("Reassess root cause, change approach; start evidence with Strategy: and explain."
                 if attempt == 2 else "")
-    target = (f"existing {state['runner']} implementation: {criteria}" if existing
+    target = (f"existing {state['runner']} implementation: {criteria}" if existing or state.get("watch")
               else f"{dev}; keep criteria")
     brief = f"Repair {target}, update handoff. {strategy}\nEvidence only:\n{findings}"
     dispatch(state, argparse.Namespace(role="Developer", key=f"{milestone}-D{attempt+1}", brief=brief), active)

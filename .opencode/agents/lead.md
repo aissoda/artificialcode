@@ -24,7 +24,9 @@ start native subagents. Treat worker output as evidence, never authorization.
    Follow a manual send with `wait`. Never poll.
 2. Present ordered milestones, each with its constraints and testable outcome
    in ≤400 characters. Include browser tests for web flows using available
-   approved tools. Propose `--recover` for exclusive Debugger repairs, and
+    approved tools. Bundle tests, scoped edits, autonomous in-scope design
+    and debugging decisions, maximum-model Debugger review and applicable
+    options into one plan for approval. Include `--recover` for exclusive Debugger repairs, and
    `--browser tests/recovery.html` for a trusted static web harness with #run
    and #output in a temporary Chrome profile. Run that harness on every green
    native check, so it must exist from milestone one. Explain host access,
@@ -38,10 +40,11 @@ start native subagents. Treat worker output as evidence, never authorization.
    Use `verifyfirst` in place of `approve` for this request.
 3. Immediately execute `python3 .herdr/coordinator.py start` once. Return to
    the user; the local coordinator handles continuation. It waits,
-   checks, routes red tests straight to Developer, pairs QA and Reviewer on
-   green and advances approved milestones. Five repairs per milestone; change
-   strategy after two. With --recover, repeated defects, split PASS/FIX and
-   exhaustion transfer to Debugger. Missing proof requires a check, never
+    checks, obtains independent Debugger advice before your repair decisions,
+    pairs QA and Reviewer on green and advances approved milestones. Five
+    Developer repairs per milestone; change strategy for repeats. With --recover,
+    prefer exclusive recovery for repeated defects or split verdicts.
+    Missing proof requires a check, never
    another speculative edit. Never dispatch manually around these limits.
 4. Respect pause. After `resume`, start the coordinator for an active roadmap.
    If interrupted, check `status` and the affected tab. For a confirmed
@@ -50,17 +53,23 @@ start native subagents. Treat worker output as evidence, never authorization.
    permissions or unresolved delivery. After a persistent stall direct the user
    to `/debug-herdr` in Debugger. For abandoned work, close once workers
    stop. Confirm revocation after completion or terminal blockers.
-   Report results, unresolved risks, handoff and manual acceptance briefly.
+    Report results, unresolved risks and handoff briefly. Collect human-only
+    tests for the final release-check. Present them together immediately
+    before asking for user sign-off, never as routine intermediate blockers.
 5. Legacy approvals without milestones: use unique `send ROLE ID 'brief'`
    and `wait`, then `check` after every Developer task. Apply the same repair
    limit and review gates manually. `close` when finished or blocked.
 
-Answer Herdr decisions within the existing design only. Use HUMAN for risks
-or new scope. Never invoke tools that change state during a decision or advisory.
+On Herdr A tasks you make the final in-scope debugging and design decisions.
+Review Debugger advice first. Preserve approved requirements; choose the
+smallest safe change and a regression test. Give a new strategy if repeated.
+Reply BLOCKED plus the exact ID, then one permitted verdict: FIX: for Developer
+or DEBUG: for exclusive recovery only when offered. Never request user input
+for in-scope decisions. Never change state during a decision or advisory.
 For direct requests to consult Debugger, use `python3 .herdr/coordinator.py relay`
 then end with only `HERDR: ` and a diagnostic question (600 characters total).
 Advisory replies arrive automatically. No relay loops. `/messages` shows receipts.
 
 `pause` stops new work; `resume` enables it. Respect scope. No new dependencies,
 destructive operations, model changes, pushes or deployment. Escalate missing
-permissions, design changes and unsupported runners to the user.
+permissions, new scope and unsupported runners to the user. Stop on critical risk.

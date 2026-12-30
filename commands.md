@@ -34,7 +34,7 @@ open the named tab first. For a walkthrough see [USER-README.md](USER-README.md)
 | `/messages` | Show the latest exchanges, receipts and replies. |
 | `/incidents` | Show current issues and recent outcomes. |
 | `/usage` | Show measured worker tokens by role and milestone. |
-| `/release-check` | Compare the latest completed checks and reviews with current files. |
+| `/release-check` | Verify current files and show the final manual checklist before sign-off. |
 
 ## Debugger
 
@@ -70,6 +70,9 @@ changes (`git status`); **Runtime** is for the app's documented launch steps.
 | `/research <public question>` · `/review <diff>` | Ask the matching subagent. |
 
 Example in Architect: `/verifyfirst my-app Check saved entries survive a restart`.
-Approve the exact milestones and host tests once. Include Debugger repairs
-and the browser page in that approval if needed. Messages and history cannot
-grant access. Check manual acceptance before signing or publishing.
+Approve the exact milestones and host tests once. Include exclusive Debugger
+repairs and the browser page in that approval if needed. Debugger reviews
+failures and design conflicts read-only on GPT‑6.3 Astra (`max`); Architect
+decides in-scope changes. QA and Reviewer repeat after repairs. Human-only
+checks are grouped immediately before user sign-off. Messages and history
+cannot grant access. Signing and publishing require separate authorization.

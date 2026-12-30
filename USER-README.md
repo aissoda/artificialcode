@@ -128,10 +128,11 @@ alone while it runs so the reviews match the tested code.
 
    Node and Python must exit successfully with at least one passing test.
    A suite that skips every test goes back to Developer.
-3. **Failed tests go straight to Developer** with a short failure excerpt.
+3. **Debugger reviews failures and design conflicts read-only** on GPT‑6.3
+   Astra (`max`). Architect decides the in-scope design and repair strategy.
    After a pass, QA checks acceptance evidence and Reviewer independently
    inspects the changes for regressions, security risks and missing tests.
-4. **Developer repairs findings.** The controller combines both reviews into
+4. **Architect assigns repairs.** The controller combines both reviews into
    one repair request. Each milestone gets five Developer repairs, excluding the
    first implementation. After two unsuccessful repairs, Developer must
    reassess the cause and explain a different strategy on the third.
@@ -146,7 +147,10 @@ alone while it runs so the reviews match the tested code.
 For web apps, include browser tests in the approved native suite using
 available tools. The controller launches an installed Chrome or Chromium for an
 explicitly approved `--browser` check. It never installs a browser.
-Ask for browser evidence and check any remaining flows manually.
+QA and Reviewer collect human-only checks as the work progresses. Architect
+presents one checklist after the final automated checks and both reviews,
+immediately before user sign-off. `/release-check` also shows that list for
+the current verified files. Completing a roadmap never grants release approval.
 
 **Manual mode only:** omitting milestones from `approve` keeps the older
 one-assignment workflow. These are Architect's commands for one passing cycle:
@@ -227,11 +231,12 @@ promise for the whole check. Before the handler finishes, write
 `PASS: description` lines or `FAIL: reason` to `#output`. Missing evidence
 stops for a check. Omit this option for apps without that harness.
 
-With recovery approved, a repeated failure, a split PASS/FIX review or five
-unsuccessful Developer repairs sends the issue to Debugger. The controller
+With recovery approved, Architect can assign exclusive Debugger repairs,
+especially for repeated failures or a split PASS/FIX review. The controller
 revokes the previous writer first, then reruns checks and both reviews after
 a fix. Up to five Debugger assignments can start within one hour per milestone;
-unchanged failures stop earlier. Normal model usage applies.
+repeating the same strategy on unchanged code and failure stops earlier.
+Both read-only reviews and repair decisions consume model usage.
 
 **To consult Debugger**, type `/debug <symptom>` in Architect. The reply
 returns automatically. In either tab, `/relay <finding>` contacts the other
