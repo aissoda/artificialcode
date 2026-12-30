@@ -11,6 +11,8 @@ Waktu's Android project is `applications/waktu/app/`.
   Lead approves through `.herdr/orchestrator.py` after human approval, then
   starts `.herdr/coordinator.py start`. Workers never delegate. Architect and
   Debugger may exchange read-only advisories as described in `commands.md`.
+  For direct user requests, Debugger also maintains repository-local Herdr
+  files and settings with edit approval. Keep automated reviews read-only.
 - Outside Herdr use Build for focused work. Prefer local search and checks. Delegate only
   when useful: public research to researcher, design to architect, significant
   diffs to reviewer. Require explicit approval for expert, private data to

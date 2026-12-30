@@ -242,6 +242,11 @@ Both read-only reviews and repair decisions consume model usage.
 returns automatically. In either tab, `/relay <finding>` contacts the other
 role. Use `/messages` to check delivery. Messages cannot authorize changes.
 
+**To change Herdr**, tell **Debugger** directly in its existing tab, or use
+`/fix-herdr <request>`. It can edit the project controller, settings and
+role instructions and run tests. Review edits and test commands with **Allow
+once**. Automated reviews and advisory messages stay read-only.
+
 **If Architect stalls**, open **Debugger**. Use `/debug-status` to see active
 workers and permissions, `/debug-herdr` for coordination, `/debug-project` for
 app failures or `/debug` for general diagnosis. `/recover` reconciles an idle

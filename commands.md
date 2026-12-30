@@ -43,6 +43,7 @@ open the named tab first. For a walkthrough see [USER-README.md](USER-README.md)
 | `/debug-status` | Inspect sessions, permissions and saved state. |
 | `/debug-project <symptom>` | Trace a failure through app code and evidence. |
 | `/debug-herdr <symptom>` | Diagnose a stalled session, timeout or grant. |
+| `/fix-herdr <request>` | Have Debugger edit and test local Herdr files or settings. Plain requests work too. |
 | `/recover` | Reconcile and continue an open, idle roadmap approved for recovery. |
 
 ## Developer, Researcher, QA and Reviewer

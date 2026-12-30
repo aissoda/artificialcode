@@ -61,6 +61,29 @@ class Recovery(unittest.TestCase):
         for cmd in ("debug", "debug-herdr", "debug-project", "debug-status", "recover"):
             self.assertTrue((ROOT / ".opencode/commands" / (cmd + ".md")).exists())
 
+    def test_direct_herdr_repairs_use_project_scoped_approval(self):
+        import fnmatch
+        data = json.loads((ROOT / ".opencode/opencode.jsonc").read_text())
+        rules = data["permissions"] + data["agents"]["debugger"]["permissions"]
+
+        def effect(action, value):
+            return next(r["effect"] for r in reversed(rules)
+                        if r["action"] in (action, "*") and fnmatch.fnmatchcase(value, r["resource"]))
+
+        for path in (".herdr/orchestrator.py", ".herdr/rescue.py", ".herdr/coordinator.py",
+                     ".herdr/workspace.json", ".herdr/README.md", ".opencode/opencode.jsonc",
+                     ".opencode/agents/lead.md", ".opencode/agents/debugger.md",
+                     ".opencode/commands/fix-herdr.md", "tests/test_roadmap.py", "commands.md"):
+            self.assertEqual(effect("edit", path), "ask", path)
+        for path in (".workspace/sessions/team.json", "applications/demo/app/main.py",
+                     ".git/config", ".herdr/.env.py", ".opencode/plugins/local.ts",
+                     "/other/.opencode/opencode.jsonc", "tests/key.pem"):
+            self.assertEqual(effect("edit", path), "deny", path)
+        self.assertEqual(effect("shell", "python3 -B -m unittest discover -s tests"), "ask")
+        for cmd in ("python3 .herdr/orchestrator.py approve demo node", "git push", "sh"):
+            self.assertEqual(effect("shell", cmd), "deny", cmd)
+        self.assertTrue((ROOT / ".opencode/commands/fix-herdr.md").is_file())
+
     def test_browser_paths(self):
         import browser_check as browser
         for name in ("../secret.html", "tests/../index.html", "/tmp/index.html", "tests/test.js"):

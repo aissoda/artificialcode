@@ -189,8 +189,15 @@ return to idle before assignment. A deliberate pause requires `resume`.
 For pending permission changes or unknown grants, inspect and use `close`.
 After closure, obtain fresh approval with `/verifyfirst` for existing work.
 
-For a tool defect outside the app, close all scopes and authorize **one**
-file from Verify. Review the change before executing any modified tool:
+For Herdr repairs, tell Debugger directly or use `/fix-herdr <request>` in
+the same tab. Debugger can patch project scripts, workspace and OpenCode
+settings, Herdr role prompts, commands, tests and guides. Review patches
+and host test commands with **Allow once**. Coordinate a pause before editing
+a running controller. New Python processes load the changes. A maintenance
+request gives no app access. Automated reviews and relays remain read-only.
+
+For a separate **single-file** maintenance grant from Verify, close all
+scopes first. Review the change before executing any modified tool:
 
 ```sh
 python3 .herdr/rescue.py tools scripts/doctor.py
@@ -200,9 +207,8 @@ git diff -- scripts/doctor.py
 python3 scripts/verify.py
 ```
 
-Other eligible targets: `.herdr/bootstrap.py`, `.herdr/history.py`.
-The permission controller, rescue script and agent policies require separate
-human-reviewed changes. Debugger cannot authorize its own edits.
+Other eligible targets for this grant: `.herdr/bootstrap.py`, `.herdr/history.py`.
+Debugger cannot authorize its own edits.
 
 ## Share session history
 
