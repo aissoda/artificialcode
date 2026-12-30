@@ -169,6 +169,112 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(self.pending, ["Developer"])
         self.assertEqual(self.state["mail"][0]["status"], "queued")
 
+    def limited_review(self, text="", earlier=None):
+        import coordinator as c
+        self.cli("approve", "--recover", "demo", "python", "Totals")
+        c.start(self.state)
+        c.tick()
+        self.finish()
+        c.tick()
+        c.tick()
+        self.finish()
+        self.messages["QA"][0].update(finish="error", error={"type": "provider.chatgpt-limit"},
+                                      content=[dict(type="text", text=text)])
+        if earlier:
+            self.messages["QA"].insert(1, dict(type="assistant", agent="qa", finish="tool-calls",
+                                                content=[dict(type="text", text=earlier)]))
+        c.tick()
+
+    def test_quota_resumes_only_confirmed_failed_review(self):
+        import coordinator as c
+        self.limited_review()
+        self.assertIn("watch", self.state)
+        self.assertFalse(self.permissions)
+        self.assertEqual(self.state["tasks"]["M1-V0"]["status"], "done")
+        self.assertIn("usage limit", self.state["scheduler_error"])
+        c.tick()
+        self.assertEqual(len(self.jobs), 3)
+        with patch.object(c.time, "time", return_value=c.time.time()+301):
+            c.tick()
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer", "QA"])
+        self.finish()
+        c.tick()
+        self.assertEqual(self.state["history"][-1]["outcome"], "Approved roadmap complete")
+        self.assertFalse(self.permissions)
+
+    def test_quota_never_hides_critical_report(self):
+        self.limited_review("CRITICAL: unsafe")
+        self.assertIn("CRITICAL", self.state["history"][-1]["outcome"])
+        self.assertFalse(self.permissions)
+
+    def test_quota_never_hides_earlier_safety_warning_in_same_turn(self):
+        self.limited_review(earlier="HUMAN: needs new scope")
+        self.assertFalse(self.permissions)
+        self.assertNotIn("watch", self.state)
+        self.assertIn("HUMAN", self.state["history"][-1]["outcome"])
+
+    def test_quota_rechecks_decision_inputs_without_verification(self):
+        import coordinator as c
+        self.cli("approve", "--recover", "demo", "python", "Totals")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: rounding"
+        c.tick()
+        self.finish()
+        c.tick()
+        self.finish()
+        self.messages["Debugger"][0].update(finish="error", error={"type":"provider.chatgpt-limit"},
+                                            content=[])
+        c.tick()
+        self.assertFalse(self.permissions)
+        (self.tests.parent / "total.py").write_text("changed")
+        with patch.object(c.time, "time", return_value=c.time.time()+301):
+            c.tick()
+        self.assertFalse(self.permissions)
+        self.assertEqual(len(self.jobs), 2)
+        self.assertIn("changed", self.state["history"][-1]["outcome"].lower())
+
+    def test_second_quota_waits_for_resume_without_grants(self):
+        import coordinator as c
+        self.limited_review()
+        with patch.object(c.time, "time", return_value=c.time.time()+301):
+            c.tick()
+            self.finish()
+            self.messages["QA"][0].update(finish="error", error={"type":"provider.chatgpt-limit"},
+                                          content=[])
+            self.assertIsNone(c.tick())
+        self.assertFalse(self.permissions)
+        self.assertEqual(len(self.jobs), 4)
+        self.assertIn("resume", self.state["scheduler_error"])
+        self.assertIsNone(c.tick())
+        self.cli("resume")
+        c.start(self.state)
+        c.tick()
+        self.assertEqual(self.pending, ["QA"])
+
+    def test_quota_does_not_reuse_a_changed_snapshot(self):
+        import coordinator as c
+        self.limited_review()
+        (self.tests / "test_total.py").write_text("changed")
+        with patch.object(c.time, "time", return_value=c.time.time()+301):
+            c.tick()
+        self.assertIn("changed", self.state["history"][-1]["outcome"].lower())
+        self.assertEqual(len(self.jobs), 3)
+        self.assertFalse(self.permissions)
+
+    def test_node_failure_retains_assertion_and_omits_variable_duration(self):
+        self.approve("Totals")
+        state = self.state
+        (self.tests / "test_total.py").write_text(
+            "import unittest\nclass Test(unittest.TestCase):\n    def test_fail(self): self.fail('failure')\n"
+            "print('✖ room restart (73.325ms)')\n"
+            "print('✔ another passing test (1ms)\\n' * 20)\n"
+            "print('AssertionError: 404 !== 401', flush=True)\n")
+        self.assertEqual(team.check(state), 1)
+        detail = state["verification"]["detail"]
+        self.assertIn("room restart", detail)
+        self.assertIn("404 !== 401", detail)
+        self.assertNotIn("73.325", detail)
+
     def test_transport_interruption_resumes_reserved_prompt_once(self):
         import coordinator as c
         self.approve("Totals")

@@ -109,6 +109,13 @@ hung check's process group is killed and exit 124 enters the repair workflow.
 Direct advisories wait for the watched roadmap to finish. Check
 `/incidents` if scheduling stops; never assume a stopped process revoked grants.
 
+On a watched `--recover` roadmap, a confirmed ChatGPT usage limit with an
+empty failed read-only reply suspends Developer access when workers are idle.
+The coordinator retains completed reviews and retries only the failed review
+after five minutes. A second limit pauses the roadmap with access revoked;
+use `/resume` in Architect when quota returns. Missing receipts and interrupted
+writer tasks never qualify. A closed scope still requires fresh approval.
+
 `/relay` arms one direct Architect or Debugger turn. Only a final `HERDR: `
 brief of at most 600 characters is sent. A reply to a Debugger consultation
 returns to Architect automatically. `/messages` shows deliveries. Do not

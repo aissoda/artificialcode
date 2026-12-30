@@ -192,6 +192,51 @@ def reconcile(state, active):
     team.save(state)
 
 
+def defer_reviews(state):
+    """Park only confirmed quota failures; normal dispatch rechecks every gate."""
+    plan = state["roadmap"]
+    limited = [k for k, task in state["tasks"].items() if task["status"] == "limited"]
+    if not limited:
+        return 0
+    if not plan.get("recover") or state.get("writer", "Developer") != "Developer":
+        raise team.RoadmapBlocked("Cannot suspend this writer for a review")
+    if "verification" in state:
+        team.require_current(state)
+    for key in limited:
+        inputs = state["tasks"][key].get("inputs")
+        if inputs is not None and inputs != team.snapshot(state, implementation_only=True):
+            raise team.RoadmapBlocked(f"Changed decision inputs for {key}")
+    developer = team.validate(state, "Developer")
+    team.inspect_session(state, "Debugger")
+    if developer.get("permissions"):
+        team.verify_writer(state, "Developer", developer)
+        team.api("patch", "session/" + developer["id"], {"permissions": []})
+        team.inspect_session(state, "Developer")
+    if "retry_at" not in plan:
+        failed = ", ".join(limited) + ": ChatGPT usage limit"
+        plan.setdefault("incidents", []).append(failed)
+        repeated = any(k in plan.setdefault("retried", []) for k in limited)
+        plan["retry_at"] = 0 if repeated else time.time() + 300
+        state["paused"] = repeated
+        state["scheduler_error"] = failed + ("; /resume when available" if repeated else "; retry in 5 minutes")
+        team.save(state)
+        if repeated:
+            return None
+    remaining = plan["retry_at"] - time.time()
+    if remaining > 0:
+        return min(30, remaining)
+    # Retain the original receipts and usage, but free the review keys
+    # so step() regenerates only the missing read-only briefs.
+    for key in limited:
+        plan["retried"].append(key)
+        state["tasks"][f"{key}-limit{len(plan['retried'])}"] = dict(
+            state["tasks"].pop(key), status="interrupted")
+    plan.pop("retry_at")
+    state.pop("scheduler_error", None)
+    team.save(state)
+    return 0
+
+
 def tick():
     """Return a delay in seconds or None when no work remains."""
     with team.locked() as state:
@@ -236,6 +281,9 @@ def tick():
         if any(s in active for r, s in state["sessions"].items() if r != "Architect"):
             return 5
         try:
+            delay = defer_reviews(state)
+            if delay != 0:
+                return delay
             reconcile(state, active)
             action = team.step(state, active)
         except team.RoadmapBlocked as error:

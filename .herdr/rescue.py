@@ -75,7 +75,8 @@ def control(action, target=None, *, watch=False):
             team.save(state)
             return
         if (action != "recover" or not state.get("app") or not state.get("roadmap", {}).get("recover")
-                or state.get("writer", "Developer") != "Developer" or state["roadmap"].get("blocked")):
+                or state.get("writer", "Developer") != "Developer" or state["roadmap"].get("blocked")
+                or any(t["status"] == "limited" for t in state["tasks"].values())):
             raise ValueError("Need an open approved recovery roadmap; no new scope granted")
         if any(team.api("get", f"session/{sid}/permission") for sid in sessions.values()):
             raise ValueError("Check pending permission requests before recovery")

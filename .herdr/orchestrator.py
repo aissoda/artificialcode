@@ -222,18 +222,26 @@ def task_reply(sid, message):
     """Find the last assistant response inside the exact dispatched user turn."""
     query = "order=desc&limit=100"
     reply = None
+    warning = None
     usage = {}
     for _ in range(10):  # Bound work under the state lock for a missing prompt.
         page = api("get", f"session/{sid}/message?{query}", page=True)
         for event in page["data"]:
             if event["type"] == "user":
                 if event["id"] == message:
-                    return dict(reply, usage=usage) if reply else None
+                    return dict(reply, usage=usage, warning=warning) if reply else None
                 reply = None
+                warning = None
                 usage = {}
             elif event["type"] == "assistant":
                 if reply is None:
                     reply = event
+                if warning is None:
+                    public = "\n".join(part["text"] for part in event.get("content", [])
+                                       if part["type"] == "text")
+                    risk = re.search(r"\b(STOP|HUMAN|CRITICAL)\s*:", public, re.I)
+                    if risk:
+                        warning = risk[1].upper() + ": " + public[risk.end():].strip()[:1100]
                 tokens = event.get("tokens") or {}
                 if tokens:
                     for field in ("input", "output", "reasoning", "cache_read", "cache_write"):
@@ -264,16 +272,24 @@ def refresh(state, active):
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
         # All consumers, including /recover, must see risk before any grant
         # restoration. Inspect the entire turn before clipping the report.
-        if "roadmap" in state:
-            risk = re.search(r"\b(STOP|HUMAN|CRITICAL)\s*:", text, re.I)
-            if risk:
-                report = risk[1].upper() + ": " + text[risk.end():].strip()[:1100]
-                task.update(status="blocked", report=report, stopped=False)
-                state["roadmap"]["blocked"] = f"Inspect {key}: {report}"
-                continue
+        if "roadmap" in state and last["warning"]:
+            report = last["warning"]
+            task.update(status="blocked", report=report, stopped=False)
+            state["roadmap"]["blocked"] = f"Inspect {key}: {report}"
+            continue
         if task.get("review_model") and last.get("model") != task["review_model"]:
             state["roadmap"]["blocked"] = f"Debugger reply model mismatch on {key}"
             task.update(status="blocked", stopped=False, report="Unexpected review model")
+            continue
+        if (last.get("finish") == "error" and
+                (last.get("error") or {}).get("type") == "provider.chatgpt-limit"):
+            # Only a confirmed, empty terminal error on a read-only turn can
+            # be replaced. Never replay a writer or an uncertain delivery.
+            retry = (not text and state.get("watch") and state["roadmap"].get("recover")
+                     and (task["role"] in ("QA", "Reviewer", "Architect")
+                          or task.get("review_model")))
+            task.update(status="limited" if retry else "blocked", stopped=False,
+                        report="ChatGPT usage limit; no completed verdict")
             continue
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
@@ -531,6 +547,7 @@ def close(state, active, outcome="Closed manually"):
             notice["completion"] = outcome == "Approved roadmap complete"
     state["tasks"].clear()
     for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance",
+                "scheduler_error",
                 "watch", "checking"):
         state.pop(key, None)
     save(state)
@@ -584,7 +601,15 @@ def check(state, active=(), *, persist=True):
     if code:
         start = next((i for i, line in enumerate(lines) if re.search(
             r"FAIL|ERROR|not ok|✖|AssertionError|Error:", line)), max(0, len(lines)-8))
-        detail = "\n".join(lines[start:start+12])[:440] or "No test output"
+        failure = lines[start:start+12]
+        if failure and failure[0].lstrip().startswith("✖"):
+            # Node's spec reporter prints the assertion again after all tests.
+            failure[0] = re.sub(r"\s+\([\d.]+ms\)$", "", failure[0])
+            assertion = next((i for i in range(start+1, len(lines))
+                              if "AssertionError" in lines[i]), None)
+            if assertion is not None:
+                failure = failure[:1] + lines[assertion:assertion+11]
+        detail = "\n".join(failure)[:440] or "No test output"
         if code == 124:
             detail = f"Check timed out after {CHECK_TIMEOUT}s. {detail}"
     else:
