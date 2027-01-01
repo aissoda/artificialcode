@@ -101,7 +101,7 @@ def handler(root, page, token):
     return Files
 
 
-def run(root, page):
+def run(root, page, *, evidence=None):
     validate(page)
     path = root / page
     if path.resolve() != path or not path.is_file():
@@ -129,7 +129,10 @@ def run(root, page):
     match = re.search(fr'data-result-{token}="([^"]*)"', result.stdout)
     if result.returncode or not match:
         raise BrowserFailure(f"{page} produced no browser result (exit {result.returncode})")
-    return browser_report(unquote(match[1]))
+    report = unquote(match[1])
+    if evidence is not None:
+        evidence["browser"] = report
+    return browser_report(report)
 
 
 def browser_report(text):

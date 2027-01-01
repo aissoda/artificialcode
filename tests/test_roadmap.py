@@ -93,9 +93,14 @@ class Roadmap(unittest.TestCase):
             role = task["role"]
             if task["status"] != "running" or role not in self.pending:
                 continue
-            if role == "Debugger" and "-C" in key:
+            if "-V" in key:
+                self.assertFalse(self.debug_permissions)
+                evidence = "PASS: totals covered"
+            elif role == "Debugger" and "-C" in key:
                 self.assertFalse(self.debug_permissions)
                 evidence = "FIX: prefer integer cents"
+            elif self.state.get("runner") == "draft":
+                evidence = "Draft ready"
             elif role in ("Developer", "Debugger"):
                 if role == "Debugger":
                     self.assertTrue(self.debug_permissions)
@@ -104,13 +109,13 @@ class Roadmap(unittest.TestCase):
                     "import unittest\nclass Totals(unittest.TestCase):\n"
                     f"    def test_total(self): self.assertTrue({passed})\n")
                 evidence = "Changed tests/test_total.py"
-                if key.endswith("-D3"):
+                if key.endswith(("-D2", "-D3")):
                     evidence = "Strategy: trace rounding at input. " + evidence
             else:
                 evidence = "PASS: totals covered"
-            if role == "Architect":
+            if "-A" in key:
                 evidence = "FIX: preserve the existing API"
-            header = "BLOCKED" if role == "Architect" or "-C" in key else "DONE"
+            header = "BLOCKED" if "-A" in key or "-C" in key else "DONE"
             text = self.replies.get(key, f"{header} {key}\n{evidence}")
             self.messages[role] = [
                 dict(type="assistant", finish="stop", agent=team.ROLES[role]["agent"],
@@ -123,6 +128,39 @@ class Roadmap(unittest.TestCase):
     def approve(self, *milestones):
         self.cli("approve", "demo", "python", *milestones)
         self.assertTrue(self.permissions)
+
+    @unittest.skipUnless(shutil.which("node") and __import__("browser_check").chrome(), "Needs Chrome + Node")
+    def test_human_approval_separates_draft_from_real_app_and_pins_every_check(self):
+        import coordinator as c
+        from test_design import make_draft
+        draft = make_draft(team.ROOT)
+        self.cli("draft", "demo", "P01 Start reveals Ready; P02 Results")
+        self.assertEqual([r["resource"] for r in self.permissions if r["effect"] == "allow"],
+                         [".workspace/drafts/demo/frontend/*", ".workspace/drafts/demo/design.json"])
+        self.cli("run")
+        self.assertIn("P01 Start", self.jobs[0][1])
+        self.assertFalse(self.permissions or (self.tests.parent / "index.html").exists())
+        self.assertFalse(c.report(self.state, "release-check")["candidate"])
+        digest = self.state["preview"]["digest"]
+        for flags in [(), ("--design", "other")]:
+            with self.assertRaises(ValueError):
+                self.cli("approve", "demo", "python", *flags)
+            self.assertFalse(self.permissions)
+        self.cli("approve", "demo", "python", "--design", digest, "--recover")
+        self.assertEqual((self.tests.parent / "index.html").read_bytes(),
+                         (draft / "frontend/index.html").read_bytes())
+        self.assertEqual(len(self.state["roadmap"]["items"]), 2)
+        self.cli("run")
+        self.assertIn("P01", self.jobs[2][1])
+        self.assertNotIn("P02", self.jobs[2][1])
+        self.assertIn("output/demo/v001", self.jobs[2][1])
+        self.assertIn("P02", self.jobs[-1][1])
+        record = self.state["history"][-1]
+        self.assertTrue(c.report(self.state, "release-check")["candidate"])
+        self.assertEqual(len(json.loads((team.ROOT / record["verification"]["evidence"]).read_text())
+                             ["design"]["pages"]), 6)
+        (team.ROOT / "output/demo/v001/frontend/index.html").write_text("changed")
+        self.assertFalse(c.report(self.state, "release-check")["candidate"])
 
     def test_timeout_records_failure_and_kills_test_children(self):
         import time
@@ -178,10 +216,10 @@ class Roadmap(unittest.TestCase):
         c.tick()
         c.tick()
         self.finish()
-        self.messages["QA"][0].update(finish="error", error={"type": "provider.chatgpt-limit"},
+        self.messages["Debugger"][0].update(finish="error", error={"type": "provider.chatgpt-limit"},
                                       content=[dict(type="text", text=text)])
         if earlier:
-            self.messages["QA"].insert(1, dict(type="assistant", agent="qa", finish="tool-calls",
+            self.messages["Debugger"].insert(1, dict(type="assistant", agent="debugger", finish="tool-calls",
                                                 content=[dict(type="text", text=earlier)]))
         c.tick()
 
@@ -190,13 +228,13 @@ class Roadmap(unittest.TestCase):
         self.limited_review()
         self.assertIn("watch", self.state)
         self.assertFalse(self.permissions)
-        self.assertEqual(self.state["tasks"]["M1-V0"]["status"], "done")
+        self.assertEqual(self.state["tasks"]["M1-V0"]["status"], "limited")
         self.assertIn("usage limit", self.state["scheduler_error"])
         c.tick()
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual(len(self.jobs), 2)
         with patch.object(c.time, "time", return_value=c.time.time()+301):
             c.tick()
-        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer", "QA"])
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "Debugger", "Debugger"])
         self.finish()
         c.tick()
         self.assertEqual(self.state["history"][-1]["outcome"], "Approved roadmap complete")
@@ -239,17 +277,17 @@ class Roadmap(unittest.TestCase):
         with patch.object(c.time, "time", return_value=c.time.time()+301):
             c.tick()
             self.finish()
-            self.messages["QA"][0].update(finish="error", error={"type":"provider.chatgpt-limit"},
+            self.messages["Debugger"][0].update(finish="error", error={"type":"provider.chatgpt-limit"},
                                           content=[])
             self.assertIsNone(c.tick())
         self.assertFalse(self.permissions)
-        self.assertEqual(len(self.jobs), 4)
+        self.assertEqual(len(self.jobs), 3)
         self.assertIn("resume", self.state["scheduler_error"])
         self.assertIsNone(c.tick())
         self.cli("resume")
         c.start(self.state)
         c.tick()
-        self.assertEqual(self.pending, ["QA"])
+        self.assertEqual(self.pending, ["Debugger"])
 
     def test_quota_does_not_reuse_a_changed_snapshot(self):
         import coordinator as c
@@ -258,7 +296,7 @@ class Roadmap(unittest.TestCase):
         with patch.object(c.time, "time", return_value=c.time.time()+301):
             c.tick()
         self.assertIn("changed", self.state["history"][-1]["outcome"].lower())
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "Debugger"])
         self.assertFalse(self.permissions)
 
     def test_node_failure_retains_assertion_and_omits_variable_duration(self):
@@ -298,47 +336,48 @@ class Roadmap(unittest.TestCase):
         with patch("builtins.print"):
             self.assertEqual(team.check(state), 0)
         passed = state["verification"]
-        for role in ("QA", "Reviewer"):
+        for role in ("Debugger", "Architect"):
             for check in ({}, {"exit": 1}, {"exit": 0}):
                 state["verification"] = check
                 with self.assertRaises(ValueError):
-                    team.gate(state, role)
+                    team.gate(state, role, review=True)
             state["verification"] = passed
-            team.gate(state, role)
+            team.gate(state, role, review=True)
         (self.tests.parent / "totals.py").write_text("total = 0")
-        for role in ("QA", "Reviewer"):
+        for role in ("Debugger", "Architect"):
             with self.assertRaises(ValueError):
-                team.gate(state, role)
+                team.gate(state, role, review=True)
 
-    def test_debugger_takes_disagreement_and_preserves_reason(self):
+    def test_debugger_takeover_requires_independent_architect_and_preserves_reason(self):
         self.approve("Add totals", "Export CSV", "--recover")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: " + "covered " * 36 + "negative totals lost"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: " + "covered " * 36 + "negative totals lost"
         self.cli("run")
         self.assertEqual([r for r, _ in self.jobs], [
-            "Developer", "QA", "Reviewer", "Debugger", "QA", "Reviewer", "Developer", "QA", "Reviewer"])
-        self.assertIn("negative totals lost", self.jobs[3][1])
-        self.assertIn("Add totals", self.jobs[3][1])
+            "Developer", "Debugger", "Debugger", "Architect", "Developer", "Debugger"])
+        self.assertIn("negative totals lost", self.jobs[2][1])
+        self.assertIn("Add totals", self.jobs[2][1])
         self.assertIn(("Debugger", True), self.transfers)
         self.assertFalse(self.debug_permissions or self.permissions)
         self.assertEqual(self.state["last_recovery"]["app"], "demo")
 
-    def test_second_failed_check_escalates_then_rechecks(self):
+    def test_third_failed_check_escalates_then_rechecks(self):
         self.approve("Add totals", "--recover")
-        self.failures.update(("M1-D0", "M1-D1"))
+        self.failures.update(("M1-D0", "M1-D1", "M1-D2"))
         self.cli("run")
-        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Developer", "Debugger", "QA", "Reviewer"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer"] * 3 + ["Debugger", "Architect"])
+        self.assertIn("change approach", self.jobs[2][1])
 
     def test_missing_evidence_is_not_a_repair(self):
         self.approve("Add totals", "--recover")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: Browser result missing"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nEVIDENCE: Browser result missing"
         with self.assertRaisesRegex(ValueError, "Browser result missing"):
             self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual(len(self.jobs), 2)
         self.assertFalse(self.permissions or self.debug_permissions)
 
     def test_debugger_no_progress_stops(self):
         self.approve("Add totals", "--recover")
-        self.failures.update(("M1-D0", "M1-D1", "M1-X1", "M1-X2"))
+        self.failures.update(("M1-D0", "M1-D1", "M1-D2", "M1-X1", "M1-X2"))
         with self.assertRaisesRegex(ValueError, "progress"):
             self.cli("run")
         self.assertEqual([r for r, _ in self.jobs].count("Debugger"), 2)
@@ -400,19 +439,21 @@ class Roadmap(unittest.TestCase):
             self.cli("resume")
             def changed(method, path, *args, **kwargs):
                 info = self.api(method, path, *args, **kwargs)
-                if path == "session/ses_QA":
+                if method == "get" and path == "session/ses_Debugger":
                     info.update(change)
                 return info
-            with patch.object(team, "api", changed), self.assertRaisesRegex(ValueError, "QA"):
+            with patch.object(team, "api", changed), self.assertRaisesRegex(ValueError, "Debugger"):
                 self.cli("run")
             self.assertFalse(self.permissions)
+            self.assertTrue(self.state["pending"])
+            self.cli("close")  # Only after the inspector identity and grants are verified again.
 
     def test_switched_agent_reply_cannot_pass_after_switching_back(self):
         self.approve("Add totals")
         def finish():
             self.finish()
-            if "Reviewer" in self.messages:
-                self.messages["Reviewer"][0]["agent"] = "build"
+            if "Debugger" in self.messages:
+                self.messages["Debugger"][0]["agent"] = "build"
         with patch.object(team, "wait", finish), self.assertRaisesRegex(ValueError, "M1-V0"):
             self.cli("run")
         self.assertFalse(self.permissions)
@@ -434,7 +475,7 @@ class Roadmap(unittest.TestCase):
         team.save(state)
         self.cli("resume")
         self.assertIn("M1 passed", self.cli("run"))
-        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer"])
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "Debugger"])
 
     def test_failed_or_ambiguous_timeout_diagnosis_stops_before_checks(self):
         for report in ("BLOCKED T-M1-D0\nunsafe", "DONE T-M1-D0\nSTOP: data loss",
@@ -455,17 +496,17 @@ class Roadmap(unittest.TestCase):
     def test_paraphrased_defects_with_handoff_only_edits_stop(self):
         self.approve("Add totals", "--recover")
         for i, defect in enumerate(("wrong sum", "addition is wrong", "incorrect amount")):
-            self.replies[f"M1-Q{i}"] = f"BLOCKED M1-Q{i}\nFIX: {defect}"
+            self.replies[f"M1-V{i}"] = f"BLOCKED M1-V{i}\nDEBUG: {defect}"
         def finish():
-            writing = "Debugger" in self.pending
+            writing = "Debugger" in self.pending and bool(self.debug_permissions)
             self.finish()
             if writing:
                 (self.tests.parent / "handoff.md").write_text(str(len(self.jobs)))
         with patch.object(team, "wait", finish), self.assertRaisesRegex(ValueError, "progress"):
             self.cli("run")
-        self.assertEqual([r for r, _ in self.jobs].count("Debugger"), 2)
+        self.assertEqual(self.transfers.count(("Debugger", True)), 2)
 
-    def test_browser_evidence_goes_to_both_readers(self):
+    def test_browser_evidence_goes_to_independent_reader(self):
         self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
         with patch("browser_check.run", return_value="PASS: CSP blocked") as browser:
             self.cli("run")
@@ -473,7 +514,7 @@ class Roadmap(unittest.TestCase):
         for _, text in self.jobs[1:]:
             self.assertIn("PASS: CSP blocked", text)
 
-    def test_node_probe_records_reach_both_readers_with_totals_and_browser_result(self):
+    def test_node_probe_records_reach_reader_with_totals_and_browser_result(self):
         launch = "EVIDENCE failed-launch/unchanged-driver: observed=ENOENT portReleased=true"
         pipe = "EVIDENCE devtools-pipe-interruption/unchanged-driver: observed=SIGKILL rootRemoved=true"
         for prefix, marker in (("", "ℹ"), ("# ", "#")):
@@ -488,7 +529,7 @@ class Roadmap(unittest.TestCase):
                     process.returncode = 0
                     process.communicate.return_value = (output, None)
                     self.cli("run")
-                self.assertEqual([role for role, _ in self.jobs], ["QA", "Reviewer"])
+                self.assertEqual([role for role, _ in self.jobs], ["Debugger"])
                 for _, brief in self.jobs:
                     for expected in (launch, pipe, "pass 59", "skipped 0", "PASS: recovery", "untrusted"):
                         self.assertIn(expected, brief)
@@ -507,6 +548,9 @@ class Roadmap(unittest.TestCase):
             process.communicate.return_value = (output + "# pass 1\n", None)
             self.assertEqual(team.check(state), 0)
         detail = state["verification"]["detail"]
+        proof = (team.ROOT / state["verification"]["evidence"]).read_text()
+        self.assertIn("probe-9", proof)
+        self.assertIn("tail", proof)
         self.assertIn("# pass 1", detail)
         self.assertIn("EVIDENCE long:", detail)
         self.assertIn("truncated", detail)
@@ -517,7 +561,7 @@ class Roadmap(unittest.TestCase):
 
     def test_interrupted_transfer_forces_close(self):
         self.approve("Add totals", "--recover")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: wrong total"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: wrong total"
         def lost(method, path, *args, **kwargs):
             result = self.api(method, path, *args, **kwargs)
             if method == "patch" and path.endswith("ses_Debugger"):
@@ -583,7 +627,7 @@ class Roadmap(unittest.TestCase):
 
     def test_no_recovery_on_stop_or_unknown_permissions(self):
         self.approve("Add totals", "--recover")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nSTOP: unresolved security risk"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nSTOP: unresolved security risk"
         with self.assertRaisesRegex(ValueError, "security"):
             self.cli("run")
         self.assertNotIn(("Debugger", True), self.transfers)
@@ -595,7 +639,7 @@ class Roadmap(unittest.TestCase):
 
     def test_recovery_stops_for_same_failure_despite_handoff_edits(self):
         self.approve("Add totals", "--recover")
-        self.failures.update(("M1-D0", "M1-D1", "M1-X1", "M1-X2"))
+        self.failures.update(("M1-D0", "M1-D1", "M1-D2", "M1-X1", "M1-X2"))
         def finish():
             self.finish()
             (self.tests.parent / "handoff.md").write_text(str(len(self.jobs)))
@@ -625,7 +669,7 @@ class Roadmap(unittest.TestCase):
 
     def test_debugger_budget_cannot_restart_after_pause(self):
         self.approve("Add totals", "--recover")
-        self.failures.update(("M1-D0", "M1-D1", "M1-X1"))
+        self.failures.update(("M1-D0", "M1-D1", "M1-D2", "M1-X1"))
         self.pause_after = "M1-X1"
         self.cli("run")
         self.assertTrue(self.debug_permissions)
@@ -662,21 +706,21 @@ class Roadmap(unittest.TestCase):
         self.cli("resume")
         with self.assertRaisesRegex(ValueError, "changed"):
             self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual(len(self.jobs), 2)
         self.assertFalse(self.permissions)
 
-    def test_change_between_dispatches_drains_first_reader_before_close(self):
+    def test_change_during_review_drains_reader_before_close(self):
         self.approve("Add totals")
 
         def change_after_qa(method, path, body=None, **kwargs):
             result = self.api(method, path, body, **kwargs)
-            if method == "post" and path == "session/ses_QA/prompt":
+            if method == "post" and path == "session/ses_Debugger/prompt":
                 (self.tests.parent / "totals.py").write_text("total = 0")
             return result
 
         with patch.object(team, "api", change_after_qa), self.assertRaisesRegex(ValueError, "changed"):
             self.cli("run")
-        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA"])
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "Debugger"])
         self.assertFalse(self.pending)
         self.assertFalse(self.permissions)
 
@@ -694,13 +738,13 @@ class Roadmap(unittest.TestCase):
         self.failures = {"M1-D0"}
         output = self.cli("run")
         self.assertEqual([r for r, _ in self.jobs], [
-            "Developer", "Developer", "QA", "Reviewer", "Developer", "QA", "Reviewer"])
+            "Developer", "Developer", "Debugger", "Developer", "Debugger"])
         self.assertIn("test_total", self.jobs[1][1])
-        for _, text in self.jobs[2:4]:
+        for _, text in self.jobs[2:3]:
             self.assertIn("Ran 1 test", text)
             self.assertNotIn("Export CSV", text)
             self.assertNotIn("Traceback", text)
-        self.assertIn("Export CSV", self.jobs[4][1])
+        self.assertIn("Export CSV", self.jobs[3][1])
         self.assertIn("M2", output)
         self.assertEqual(self.permissions, [])
         self.assertNotIn("roadmap", self.state)
@@ -712,12 +756,12 @@ class Roadmap(unittest.TestCase):
         self.cli("verifyfirst", "demo", "python", "Existing totals", "Export CSV")
         self.assertTrue(json.loads(self.cli("status"))["roadmap"]["verify_first"])
         self.assertIn("M1 passed (0 repairs)", self.cli("run"))
-        self.assertEqual([r for r, _ in self.jobs], ["QA", "Reviewer", "Developer", "QA", "Reviewer"])
-        for _, brief in self.jobs[:2]:
+        self.assertEqual([r for r, _ in self.jobs], ["Debugger", "Developer", "Debugger"])
+        for _, brief in self.jobs[:1]:
             self.assertIn("Ran 1 test", brief)
             self.assertIn("Existing totals", brief)
             self.assertNotIn("Developer:", brief)
-        self.assertIn("Export CSV", self.jobs[2][1])
+        self.assertIn("Export CSV", self.jobs[1][1])
         self.assertFalse(self.permissions)
 
     def test_verify_existing_failure_sends_criteria_to_first_repair(self):
@@ -726,7 +770,7 @@ class Roadmap(unittest.TestCase):
             "    def test_total(self): self.fail('rounding mismatch')\n")
         self.cli("verifyfirst", "demo", "python", "Existing totals")
         self.cli("run")
-        self.assertEqual([r for r, _ in self.jobs], ["Developer", "QA", "Reviewer"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
         brief = self.jobs[0][1]
         self.assertIn("Task M1-D1", brief)
         self.assertIn("Existing totals", brief)
@@ -776,8 +820,7 @@ class Roadmap(unittest.TestCase):
 
     def test_repairs_share_a_bound_and_change_strategy(self):
         self.approve("Add totals")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: rounding"
-        self.replies["M1-V0"] = "BLOCKED M1-V0\nFIX: negative input"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nFIX: rounding negative input"
         self.failures = {f"M1-D{i}" for i in range(1, 6)}
         with self.assertRaisesRegex(ValueError, "exhausted"):
             self.cli("run")
@@ -785,56 +828,53 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(len(repairs), 5)
         self.assertIn("rounding", repairs[0])
         self.assertIn("negative input", repairs[0])
-        self.assertIn("\nDONE M1-D3\nStrategy: ", repairs[2])
-        for prompt in repairs[:2] + repairs[3:]:
+        self.assertIn("\nDONE M1-D2\nStrategy: ", repairs[1])
+        for prompt in repairs[:1] + repairs[2:]:
             self.assertNotIn("\nStrategy:", prompt)
         self.assertTrue(all(len(text) < 1100 for text in repairs))
-        self.assertEqual(len(self.jobs), 8)
+        self.assertEqual(len(self.jobs), 7)
         self.assertFalse(self.permissions)
 
-    def test_third_repair_reply_template_leads_to_checks_and_both_reviews(self):
+    def test_second_repair_reply_template_leads_to_checks_and_review(self):
         import coordinator as c
         self.approve("Add totals")
-        self.failures = {"M1-D0", "M1-D1", "M1-D2"}
-        for n in range(3):
-            self.replies[f"M1-A{n}"] = f"BLOCKED M1-A{n}\nFIX: investigate rounding case {n}"
-        self.replies["M1-D3"] = (
-            "DONE M1-D3\nStrategy: Floating point drift; sum integer cents instead.\n"
+        self.failures = {"M1-D0", "M1-D1"}
+        self.replies["M1-D2"] = (
+            "DONE M1-D2\nStrategy: Floating point drift; sum integer cents instead.\n"
             "Changed paths: tests/test_total.py\nTests: fractional totals\nController checks pending.")
         c.start(self.state)
         record = self.drive()
         prompt = [text for role, text in self.jobs if role == "Developer"][-1]
         template = prompt.split("Architect ruling:")[-1]
-        self.assertIn("\nDONE M1-D3\nStrategy: ", template)
+        self.assertIn("\nDONE M1-D2\nStrategy: ", template)
         self.assertIn("\nChanged paths:", template)
         self.assertIn("\nController checks pending", template)
-        self.assertIn("BLOCKED M1-D3", template)
+        self.assertIn("BLOCKED M1-D2", template)
         self.assertEqual(record["outcome"], "Approved roadmap complete")
         self.assertEqual(record["verification"]["exit"], 0)
-        self.assertEqual([role for role, _ in self.jobs[-2:]], ["QA", "Reviewer"])
+        self.assertEqual([role for role, _ in self.jobs], ["Developer"] * 3 + ["Debugger"])
 
     def test_strategy_evidence_required_after_two_repairs(self):
         self.approve("Add totals")
         self.failures = {"M1-D0", "M1-D1", "M1-D2"}
-        self.replies["M1-D3"] = "DONE M1-D3\nSame fix again"
+        self.replies["M1-D2"] = "DONE M1-D2\nSame fix again"
         with self.assertRaisesRegex(ValueError, "strategy"):
             self.cli("run")
-        self.assertEqual(len(self.jobs), 4)
+        self.assertEqual(len(self.jobs), 3)
         self.assertFalse(self.permissions)
 
     def test_review_prose_is_not_a_second_verdict_or_a_reason_to_resend(self):
         import coordinator as c
         self.approve("Add totals", "--recover")
         self.replies.update({
-            "M1-Q0": "DONE M1-Q0\nPASS: Browser evidence: 26 stages passed, including `PASS: totals`.",
-            "M1-V0": "DONE M1-V0\nPASS: Structured evidence: totals agree.\nMANUAL: Check contrast",
+            "M1-V0": "DONE M1-V0\nPASS: Browser evidence: 26 stages passed, including `PASS: totals`.\nMANUAL: Check contrast",
         })
         c.start(self.state)
         record = self.drive()
         self.assertEqual(record["outcome"], "Approved roadmap complete")
         self.assertEqual(record["manual_tests"], ["Check contrast"])
-        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer"])
-        for (_, brief), key in zip(self.jobs[1:], ("M1-Q0", "M1-V0")):
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "Debugger"])
+        for (_, brief), key in zip(self.jobs[1:], ("M1-V0",)):
             self.assertIn(f"DONE {key}\nPASS: ", brief)
             self.assertIn(f"BLOCKED {key}", brief)
         self.assertFalse(self.permissions or self.debug_permissions)
@@ -842,7 +882,7 @@ class Roadmap(unittest.TestCase):
     def test_architect_can_describe_structured_evidence_in_a_repair(self):
         import coordinator as c
         self.approve("Add totals")
-        self.failures.add("M1-D0")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: round at input?"
         self.replies["M1-A0"] = "BLOCKED M1-A0\nFIX: Supply structured evidence: test the sum."
         c.start(self.state)
         self.assertEqual(self.drive()["outcome"], "Approved roadmap complete")
@@ -860,27 +900,27 @@ class Roadmap(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.jobs.clear()
                 self.approve("Add totals")
-                self.replies["M1-Q0"] = "DONE M1-Q0\n" + body
-                with self.assertRaisesRegex(ValueError, "M1-Q0"):
+                self.replies["M1-V0"] = "DONE M1-V0\n" + body
+                with self.assertRaisesRegex(ValueError, "M1-V0"):
                     self.cli("run")
                 record = self.state["history"][-1]
                 self.assertIn(reason, record["outcome"])
                 self.assertNotIn("private-note", record["outcome"])
-                self.assertEqual(len(self.jobs), 3)
+                self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
                 self.assertFalse(self.permissions or self.debug_permissions)
 
     def test_conflicting_verdict_does_not_pass(self):
         self.approve("Add totals", "Export CSV")
-        self.replies["M1-Q0"] = "DONE M1-Q0\nPASS: addition works\nSTOP: data loss"
-        with self.assertRaisesRegex(ValueError, "M1-Q0"):
+        self.replies["M1-V0"] = "DONE M1-V0\nPASS: addition works\nSTOP: data loss"
+        with self.assertRaisesRegex(ValueError, "M1-V0"):
             self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
         self.assertFalse(self.permissions)
 
     def test_inline_verdict_conflict_stops(self):
         self.approve("Add totals")
-        self.replies["M1-Q0"] = "DONE M1-Q0\nPASS: totals work; STOP: data loss"
-        with self.assertRaisesRegex(ValueError, "M1-Q0"):
+        self.replies["M1-V0"] = "DONE M1-V0\nPASS: totals work; STOP: data loss"
+        with self.assertRaisesRegex(ValueError, "M1-V0"):
             self.cli("run")
         self.assertFalse(self.permissions)
 
@@ -943,26 +983,26 @@ class Roadmap(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.cli(*args)
         self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
 
     def test_ambiguous_verdict_stops(self):
         self.approve("Add totals", "Export CSV")
         self.replies["M1-V0"] = "DONE M1-V0\nRelease blocker: data loss"
         with self.assertRaisesRegex(ValueError, "M1-V0"):
             self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
 
     def test_lost_second_dispatch_never_duplicates(self):
         self.approve("Add totals")
-        self.lost = "Reviewer"
+        self.lost = "Debugger"
         with self.assertRaises(TimeoutError):
             self.cli("run")
-        self.messages["Reviewer"] = []
+        self.messages["Debugger"] = []
         with patch.object(team, "api", side_effect=lambda m, p, b=None, **kw:
                           [] if p == "session/active" else self.api(m, p, b, **kw)):
             with self.assertRaisesRegex(ValueError, "nconfirmed"):
                 self.cli("run")
-        self.assertEqual(len(self.jobs), 3)
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
 
     def test_reject_blank_milestone_before_grant(self):
         with self.assertRaises(ValueError):
@@ -994,20 +1034,19 @@ class Roadmap(unittest.TestCase):
         self.approve("Add totals", "--recover")
         self.cli("run")
         self.assertIn(("Debugger", True), self.transfers)
-        self.assertEqual([r for r, _ in self.jobs[-3:]], ["Debugger", "QA", "Reviewer"])
+        self.assertEqual([r for r, _ in self.jobs[-3:]], ["Debugger", "Debugger", "Architect"])
 
     def test_coordinator_missing_browser_proof_rechecks_once(self):
         self.approve("Add totals", "--recover", "--browser", "tests/recovery.html")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: Browser proof needed"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nEVIDENCE: Browser proof needed"
         with patch("browser_check.run", side_effect=["PASS: first", "PASS: second"]):
             self.cli("run")
         self.assertIn("second", self.jobs[-1][1])
-        self.assertEqual([r for r, _ in self.jobs], ["Developer", "QA", "Reviewer", "QA", "Reviewer"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger", "Debugger"])
 
     def test_coordinator_critical_overrides_fix_and_archives_without_access(self):
         self.approve("Save", "Export", "--recover")
-        self.replies.update({"M1-Q0": "BLOCKED M1-Q0\nFIX: typo",
-                             "M1-V0": "BLOCKED M1-V0\nCRITICAL: damaged storage"})
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nCRITICAL: damaged storage"
         with self.assertRaisesRegex(ValueError, "damaged storage"):
             self.cli("run")
         self.assertFalse(self.permissions or self.debug_permissions)
@@ -1033,7 +1072,7 @@ class Roadmap(unittest.TestCase):
         with patch.object(team, "wait", finish):
             self.cli("run")
         self.assertEqual(c.report(self.state, "usage")["M1"]["Developer"]["input"], 20)
-        self.assertEqual(c.report(self.state, "usage")["M1"]["QA"]["cache_read"], 200)
+        self.assertEqual(c.report(self.state, "usage")["M1"]["Debugger"]["cache_read"], 200)
         self.assertTrue(c.report(self.state, "release-check")["candidate"])
         (self.tests.parent / "total.py").write_text("changed = True")
         self.assertFalse(c.report(self.state, "release-check")["candidate"])
@@ -1125,8 +1164,8 @@ class Roadmap(unittest.TestCase):
             if "roadmap" not in self.state:
                 break
         self.assertEqual([r for r, _ in self.jobs], [
-            "Developer", "QA", "Reviewer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
-        self.assertIn("integer cents", self.jobs[4][1])
+            "Developer", "Debugger", "Architect", "Developer", "Debugger"])
+        self.assertIn("use existing rounding?", self.jobs[2][1])
         self.assertFalse(self.permissions)
 
     def drive(self):
@@ -1142,7 +1181,7 @@ class Roadmap(unittest.TestCase):
     def test_check_failure_and_exclusive_writer_conflict_need_review_and_ruling(self):
         import coordinator as c
         self.approve("Total", "--recover")
-        self.failures.add("M1-D0")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: serialization?"
         self.replies.update({"M1-A0": "BLOCKED M1-A0\nDEBUG: trace serialization",
                              "M1-X1": "BLOCKED M1-X1\nDECISION: rounding?",
                              "M1-A1": "BLOCKED M1-A1\nFIX: round cents once"})
@@ -1151,7 +1190,7 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(record["outcome"], "Approved roadmap complete")
         self.assertEqual([r for r, _ in self.jobs], [
             "Developer", "Debugger", "Architect", "Debugger", "Debugger", "Architect",
-            "Developer", "QA", "Reviewer"])
+            "Developer", "Architect"])
         self.assertIn("trace serialization", self.jobs[3][1])
         self.assertIn("round cents once", self.jobs[6][1])
         self.assertFalse(self.permissions or self.debug_permissions)
@@ -1171,7 +1210,7 @@ class Roadmap(unittest.TestCase):
     def test_repeat_needs_changed_strategy_and_preserves_remaining(self):
         import coordinator as c
         self.approve("Total", "Export", "--recover")
-        self.failures.update(["M1-D0", "M1-D1", "M1-D2"])
+        self.replies.update({f"M1-D{i}": f"BLOCKED M1-D{i}\nDECISION: rounding?" for i in range(2)})
         c.start(self.state)
         record = self.drive()
         self.assertIn("strategy", record["outcome"].lower())
@@ -1208,9 +1247,8 @@ class Roadmap(unittest.TestCase):
     def test_final_manual_list_deduplicated_across_reviews_and_milestones(self):
         import coordinator as c
         self.approve("Total", "Export")
-        self.replies.update({"M1-Q0": "DONE M1-Q0\nPASS: tests\nMANUAL: Check screen reader",
-                             "M1-V0": "DONE M1-V0\nPASS: checked\nMANUAL: check  screen reader",
-                             "M2-Q0": "DONE M2-Q0\nPASS: saved\nMANUAL: Try real printer"})
+        self.replies.update({"M1-V0": "DONE M1-V0\nPASS: checked\nMANUAL: Check screen reader",
+                             "M2-V0": "DONE M2-V0\nPASS: saved\nMANUAL: check  screen reader\nMANUAL: Try real printer"})
         c.start(self.state)
         while self.state["roadmap"]["index"] == 0:
             if self.pending:
@@ -1254,7 +1292,7 @@ class Roadmap(unittest.TestCase):
         import coordinator as c
         self.approve("Total", "--recover")
         c.start(self.state)
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nHUMAN: frequency of saves"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nHUMAN: frequency of saves"
         for _ in range(10):
             if self.pending:
                 self.finish()
@@ -1297,8 +1335,8 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(record["outcome"], "Approved roadmap complete")
         self.assertEqual(record["verification"]["exit"], 0)
         self.assertEqual([role for role, _ in self.jobs],
-                         ["Developer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
-        for key, index in (("M1-D0", 0), ("M1-D1", 3)):
+                         ["Developer", "Developer", "Debugger"])
+        for key, index in (("M1-D0", 0), ("M1-D1", 1)):
             prompt = self.jobs[index][1]
             self.assertIn(f"DONE {key}", prompt)
             self.assertIn("Controller checks pending", prompt)
@@ -1345,7 +1383,7 @@ class Roadmap(unittest.TestCase):
             if "roadmap" not in self.state:
                 break
         self.assertEqual([r for r, _ in self.jobs],
-                         ["Developer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
+                         ["Developer", "Debugger", "Architect", "Developer", "Debugger"])
         self.assertIn("approved rounding", self.jobs[3][1])
 
     def test_coordinator_critical_never_restores_missing_access(self):
@@ -1425,8 +1463,8 @@ class Roadmap(unittest.TestCase):
 
     def test_coord_review_recheck_cannot_dismiss_debug_request(self):
         self.approve("Save")
-        self.replies["M1-Q0"] = "BLOCKED M1-Q0\nEVIDENCE: need fresh check"
-        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: trace unexpected rounding"
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nEVIDENCE: need fresh check"
+        self.replies["M1-V1"] = "BLOCKED M1-V1\nDEBUG: trace unexpected rounding"
         with self.assertRaisesRegex(ValueError, "unexpected rounding"):
             self.cli("run")
         self.assertFalse(self.permissions or self.debug_permissions)
@@ -1434,7 +1472,8 @@ class Roadmap(unittest.TestCase):
         self.approve("Save", "--recover")
         self.cli("run")
         self.assertEqual(self.jobs[6][0], "Debugger")
-        self.assertIn("fresh check", self.jobs[6][1])
+        self.assertIn("unexpected rounding", self.jobs[6][1])
+        self.assertEqual(self.jobs[7][0], "Architect")
 
     def test_coord_review_recover_cannot_watch_replacement_scope(self):
         import coordinator as c

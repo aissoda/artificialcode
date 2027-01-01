@@ -22,9 +22,9 @@ class Team(unittest.TestCase):
 
     def test_roles(self):
         self.assertEqual(list(self.team.ROLES),
-                         ["Architect", "Developer", "Researcher", "Reviewer", "QA", "Debugger"])
+                         ["Architect", "Developer", "Debugger"])
         self.assertEqual([v["model"].split("#")[1] for v in self.team.ROLES.values()],
-                         ["high", "medium", "low", "high", "medium", "high"])
+                         ["high", "medium", "high"])
         self.assertEqual(self.team.ROLES["Debugger"]["model"], "openai/gpt-6.3-astra#high")
 
     def test_history_excludes_private_data(self):
@@ -56,12 +56,12 @@ class Team(unittest.TestCase):
                 sessions = t.provision()
                 self.assertEqual(saved[sessions["Debugger"]]["model"],
                                  dict(providerID="openai", id="gpt-6.3-astra", variant="high"))
-                saved[sessions["QA"]]["model"]["variant"] = "high"
+                saved[sessions["Developer"]]["model"]["variant"] = "high"
                 self.assertEqual(t.provision(), sessions)
-                self.assertEqual(sum(c.args[0] == "post" for c in api.call_args_list), 6)
+                self.assertEqual(sum(c.args[0] == "post" for c in api.call_args_list), 3)
                 self.assertTrue(all(s["location"]["directory"] == directory and
                                     s["permissions"] == [] for s in saved.values()))
-                self.assertEqual(saved[sessions["QA"]]["model"]["variant"], "high")
+                self.assertEqual(saved[sessions["Developer"]]["model"]["variant"], "high")
 
     def test_approval_scope(self):
         for name in ("../other", "ab/*", "APP", "", "."):
@@ -78,10 +78,9 @@ class Team(unittest.TestCase):
         self.state["paused"] = False
         self.team.gate(self.state, "Developer")
         self.state["tasks"]["A"] = dict(role="Developer", status="running")
-        for role in ("Developer", "QA", "Reviewer"):
+        for role in ("Developer", "Debugger", "Researcher"):
             with self.assertRaises(ValueError):
                 self.team.gate(self.state, role)
-        self.team.gate(self.state, "Researcher")
 
     def test_idle_is_not_success(self):
         task = dict(role="Developer", status="running", message="msg_1")
@@ -226,7 +225,7 @@ class Team(unittest.TestCase):
             self.team.check(self.state, {"ses_Developer"})
 
     def test_evidence(self):
-        task = dict(role="QA", status="running", message="msg_1")
+        task = dict(role="Debugger", status="running", message="msg_1")
         self.state["tasks"]["Q1"] = task
         messages = [{"type": "assistant", "finish": "stop",
                      "content": [{"type": "text", "text": "DONE Q1\nChecks passed"}]},
@@ -252,6 +251,7 @@ class Team(unittest.TestCase):
         self.assertEqual(effect("applications/design-studio/app/tests/model.test.js"), "allow")
         for path in ("applications/design-studio-copy/app/tests/model.test.js",
                      "applications/waktu/app/README.md", ".herdr/orchestrator.py",
+                     "applications/design-studio/agent/guardrails.md", "output/design-studio/v001/app.js",
                      "applications/design-studio/app/.env.local",
                      "applications/design-studio/app/signing.jks",
                      "applications/design-studio/.opencode/agents/lead.md",

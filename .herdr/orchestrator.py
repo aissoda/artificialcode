@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
+import design
+
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = json.loads(Path(__file__).with_name("workspace.json").read_text())
 STATE = ROOT / ".workspace/sessions/team.json"
@@ -70,7 +72,7 @@ def validate(state, role):
     session = api("get", "session/" + sid)
     if (session["location"]["directory"] != str(ROOT) or session.get("parentID")
             or session["agent"] != ROLES[role]["agent"] or session["id"] != sid):
-        raise ValueError(f"{role} session identity changed; check its location and agent")
+        raise RoadmapBlocked(f"{role} session identity changed; check its location and agent")
     return session
 
 
@@ -134,13 +136,21 @@ def scope(name):
     return path
 
 
-def grants(name, role):
+def grants(name, role, *, draft=False):
     rules = []
     if role in ("Developer", "Debugger"):
         # OpenCode matches internal edits relative to the validated session root.
         project = scope(name).relative_to(ROOT).as_posix()
-        rules.append(dict(action="edit", resource=project + "/*", effect="allow"))
-        for pattern in ("*.env*", "*.keystore", "*.jks", "*.pem", "*/.opencode/*", "*/opencode.json*"):
+        paths = [project + "/app/*"]
+        if draft:
+            if role != "Developer":
+                raise ValueError("Drafts are Developer-only")
+            directory = design.directory(ROOT, name).relative_to(ROOT).as_posix()
+            paths = [directory + "/frontend/*", directory + "/design.json"]
+        for path in paths:
+            rules.append(dict(action="edit", resource=path, effect="allow"))
+        for pattern in ("*.env*", "*.keystore", "*.jks", "*.pem", "*.key", "*/.git/*",
+                        "*/.opencode/*", "*/opencode.json*", "*/AGENTS.md"):
             rules.append(dict(action="edit", resource=pattern, effect="deny"))
     return rules
 
@@ -160,6 +170,8 @@ class RoadmapBlocked(ValueError):
 
 def snapshot(state, *, implementation_only=False):
     """Fingerprint project inputs, including untracked files in newly created apps."""
+    if state["runner"] == "draft":
+        return design.fingerprint(design.directory(ROOT, state["app"]))
     root = scope(state["app"])
     ignored = {".git", "__pycache__", "node_modules", ".venv"}
     if state["runner"] == "waktu":
@@ -195,27 +207,48 @@ def snapshot(state, *, implementation_only=False):
 
 
 def require_current(state):
+    if state.get("design"):
+        reference(state)
     if state["verification"].get("snapshot") != snapshot(state):
         raise RoadmapBlocked("Project changed since verification; inspect and recheck")
+    proof = state["verification"].get("evidence")
+    if proof:
+        path = design.safe(ROOT / proof)
+        if not path.is_file() or design.digest(path) != state["verification"]["digest"]:
+            raise RoadmapBlocked("Check evidence changed; inspect and recheck")
 
 
-def gate(state, role):
-    active = running(state)
-    if state.get("maintenance") or (role == "Debugger" and state.get("writer") != "Debugger"):
-        raise ValueError("Debugger requires an exclusive recovery assignment")
-    if "Debugger" in active or (role == "Debugger" and active):
-        raise ValueError("Recovery needs idle workers")
-    if state.get("pending") or state["paused"] or role in active or len(active) >= 2:
-        raise ValueError("Paused or worker capacity reached")
-    if role != "Researcher" and not state.get("app"):
+def reference(state):
+    try:
+        return design.checked(ROOT, state["app"], state["design"])
+    except (OSError, ValueError, KeyError) as error:
+        raise RoadmapBlocked(f"Cannot verify approved design: {error}") from error
+
+
+def design_brief(state):
+    if state["runner"] == "draft":
+        return " Follow .herdr/web.md; use only sample data. No app edits or handoff."
+    if "design" not in state:
+        return ""
+    data = reference(state)
+    item = data["milestones"][state["roadmap"]["index"]]
+    pages = "; ".join(f"{p['id']} {p['path']}: {p['instructions']}"
+                      for p in data["pages"] if p["id"] in item["pages"])
+    return (f"\nApproved output/{state['app']}/{state['design']['version']}/ (immutable). "
+            f"Keep the promoted UI; connect and test real behavior. {pages}")
+
+
+def gate(state, role, *, review=False):
+    if state.get("maintenance") or state.get("pending") or state["paused"] or running(state):
+        raise ValueError("Need an idle, unpaused team with settled permissions")
+    if not state.get("app"):
         raise ValueError("Design approval required")
-    if role != "Researcher" and ("Developer" in active or
-            (role == "Developer" and any(r != "Researcher" for r in active))):
-        raise ValueError("Finish the active development or inspection task first")
-    if role in ("QA", "Reviewer"):
-        if state.get("verification", {}).get("exit") != 0:
+    if review:
+        if role not in ("Architect", "Debugger") or state.get("verification", {}).get("exit") != 0:
             raise ValueError("Inspect only after the current check passes")
         require_current(state)
+    elif role not in ("Developer", "Debugger") or role != state.get("writer", "Developer"):
+        raise ValueError("Only the assigned writer may receive edits")
 
 
 def task_reply(sid, message):
@@ -278,8 +311,10 @@ def verdict_markers(body):
 
 def refresh(state, active):
     for key, task in state["tasks"].items():
+        if task["status"] not in ("running", "unconfirmed"):
+            continue
         sid = state["sessions"][task["role"]]
-        if task["status"] not in ("running", "unconfirmed") or sid in active:
+        if sid in active:
             continue
         last = task_reply(sid, task["message"])
         if not last:
@@ -297,7 +332,8 @@ def refresh(state, active):
             task.update(status="blocked", report=report, stopped=False)
             state["roadmap"]["blocked"] = f"Inspect {key}: {report}"
             continue
-        if task.get("review_model") and last.get("model") != task["review_model"]:
+        if (task.get("review_model") and last.get("finish") != "error"
+                and last.get("model") != task["review_model"]):
             state["roadmap"]["blocked"] = f"Debugger reply model mismatch on {key}"
             task.update(status="blocked", stopped=False, report="Unexpected review model")
             continue
@@ -306,23 +342,21 @@ def refresh(state, active):
             # Only a confirmed, empty terminal error on a read-only turn can
             # be replaced. Never replay a writer or an uncertain delivery.
             retry = (not text and state.get("watch") and state["roadmap"].get("recover")
-                     and (task["role"] in ("QA", "Reviewer", "Architect")
-                          or task.get("review_model")))
+                     and (task["role"] == "Architect" or task.get("review_model")))
             task.update(status="limited" if retry else "blocked", stopped=False,
                         report="ChatGPT usage limit; no completed verdict")
             continue
         header, _, evidence = text.partition("\n")
         done = last.get("finish") == "stop" and header.strip() == "DONE " + key and evidence.strip()
-        if "roadmap" in state and (task["role"] in ("QA", "Reviewer", "Architect")
-                                   or key.startswith("T-M") or header.startswith("BLOCKED ")):
+        reading = task.get("review") or task["role"] == "Architect" or key.startswith("T-M")
+        if "roadmap" in state and (reading or header.startswith("BLOCKED ")):
             markers = verdict_markers(evidence)
-            if len(markers) > 1 or (not markers and (task["role"] in ("QA", "Reviewer", "Architect")
-                                                      or key.startswith("T-M"))):
+            if len(markers) > 1 or (not markers and reading):
                 reason = ("Conflicting verdicts: " + ", ".join(markers) if markers else
                           "Missing verdict: expected one label on line 2")
                 task.update(status="blocked", stopped=False, report=reason + "; inspect reply")
                 continue
-        if "roadmap" in state and last.get("finish") == "stop" and task["role"] in ("QA", "Reviewer"):
+        if "roadmap" in state and last.get("finish") == "stop" and task.get("review"):
             steps = state["roadmap"].setdefault("manual_tests", {})
             for line in evidence.splitlines()[1:]:
                 if line.startswith("MANUAL:"):
@@ -337,7 +371,7 @@ def refresh(state, active):
 def verify_writer(state, role, session):
     expected = []
     if state.get("app") and state.get("writer", "Developer") == role:
-        expected = grants(state["app"], role)
+        expected = grants(state["app"], role, draft=state.get("runner") == "draft")
     if (session.get("permissions") or []) != expected:
         raise RoadmapBlocked(f"{role} permission mismatch; stop work and confirm scope closure")
 
@@ -376,15 +410,16 @@ def transfer(state, target):
     # Caller persists the new writer together with the next task or checkpoint.
 
 
-def dispatch(state, args, active):
+def dispatch(state, args, active, *, review=False):
     role, key = args.role, args.key
     if key in state["tasks"] or not re.fullmatch("[A-Za-z0-9-]{1,64}", key):
         raise ValueError("Use a new alphanumeric task ID; hyphens allowed")
-    gate(state, role)
-    session = (inspect_session(state, role) if role in ("QA", "Reviewer")
-               else validate(state, role))
+    gate(state, role, review=review)
+    session = inspect_session(state, role) if review else validate(state, role)
+    if role == "Debugger":
+        require_debug_model(session)
     sid = session["id"]
-    if role != "Researcher" and state["sessions"]["Developer"] in active:
+    if state["sessions"]["Developer"] in active:
         raise ValueError("Developer is busy")
     if sid in active:
         raise ValueError("Worker busy or awaiting permission")
@@ -392,24 +427,23 @@ def dispatch(state, args, active):
         verify_writer(state, role, session)
         other = "Debugger" if role == "Developer" else "Developer"
         verify_writer(state, other, validate(state, other))
-    if role == "Researcher" and (session["model"]["providerID"] != "opencode"
-                                 or not session["model"]["id"].endswith("-free")):
-        raise ValueError("Choose a free OpenCode research model before sending")
-    target = "Public research only" if role == "Researcher" else "Scope: applications/" + state["app"]
-    brief = args.brief
+    draft = state["runner"] == "draft"
+    target = ("Mockup scope: .workspace/drafts/" if draft else "Scope: applications/") + state["app"]
+    brief = args.brief + design_brief(state)
     report = f"First line: DONE {key} or BLOCKED {key}. Then evidence"
-    if role in ("QA", "Reviewer") and "roadmap" in state:
-        report = ("Use one plain-text template, no preamble or quoted log labels. "
+    if review:
+        report = ("Independent read-only review: verify behavior, design, tests, safety and scope. "
+                  "Use one plain-text template, no preamble or quoted log labels. "
                   f"Only if all criteria pass:\nDONE {key}\nPASS: <concrete proof>\n"
                   f"Otherwise:\nBLOCKED {key}\n<one non-pass label above>: <reason>\nReply")
-    if role in ("Developer", "Debugger") and state.get("roadmap", {}).get("browser"):
+    if not review and state.get("roadmap", {}).get("browser"):
         from browser_check import REPORT_LIMIT
         brief += (f"\nBrowser contract for app/{state['roadmap']['browser']}: on #run click write "
                   f"compact PASS: lines to #output ({REPORT_LIMIT:,} characters total) or FAIL: reason. "
                   "Keep every assertion and full failure diagnostic.")
-    if role == "Developer" and "roadmap" in state:
+    if role == "Developer" and "roadmap" in state and not draft:
         strategy = ("Strategy: <root cause and changed approach>\n"
-                    if state["roadmap"].get("repairs") == 3 else "")
+                    if state["roadmap"].get("repairs") == 2 else "")
         report = (
             "After edits and tests, fill this reply template (not just the handoff):\n"
             f"DONE {key}\n{strategy}"
@@ -420,7 +454,11 @@ def dispatch(state, args, active):
     text = f"{target}. Task {key}. {brief}\n{report} in <90 words. No delegation."
     mid = "msg_" + uuid.uuid4().hex
     state["tasks"][key] = dict(role=role, message=mid, status="running", started=time.time())
-    if role in ("Developer", "Debugger"):
+    if review:
+        state["tasks"][key]["review"] = True
+        if role == "Debugger":
+            state["tasks"][key]["review_model"] = role_model(role)
+    else:
         state.pop("verification", None)
     save(state)  # Reserve before sending, even if the server response is lost.
     api("post", f"session/{sid}/prompt", dict(id=mid, text=text))
@@ -493,6 +531,32 @@ def approve(state, args, active):
     verify_first = getattr(args, "verify_first", False)
     recover = getattr(args, "recover", False)
     browser = getattr(args, "browser", None)
+    draft = args.runner == "draft"
+    requested = getattr(args, "design", None)
+    receipt = state.get("preview", {})
+    current_pin = state.get("designs", {}).get(args.app)
+    pin = None
+    if draft:
+        if args.app == "waktu" or not args.wireframe.strip():
+            raise ValueError("A web mockup needs the reviewed wireframe")
+        milestones = [args.wireframe]
+    elif requested:
+        if milestones or args.runner == "waktu":
+            raise ValueError("Use the reviewed web milestones unchanged")
+        if verify_first:
+            if not current_pin or current_pin["digest"] != requested:
+                raise ValueError("Expected the approved reference digest")
+            pin = current_pin
+            data = design.checked(ROOT, args.app, pin)
+        else:
+            if receipt.get("app") != args.app or requested != receipt.get("digest"):
+                raise ValueError("Expected the reviewed preview digest")
+            folder = design.preview(ROOT, args.app, receipt)
+            data = json.loads((folder / "design-manifest.json").read_text())
+        milestones = [m["goal"] for m in data["milestones"]]
+    elif (current_pin or receipt.get("app") == args.app or
+          design.directory(ROOT, args.app).exists() or (ROOT / "output" / args.app).exists()):
+        raise ValueError("Web work requires a reviewed --design digest")
     if (browser or recover) and not milestones:
         raise ValueError("Recovery and browser checks require approved milestones")
     if browser:
@@ -502,8 +566,8 @@ def approve(state, args, active):
         raise ValueError("Finish Debugger work before approval")
     if verify_first and (not milestones or not (path / "app").is_dir() or (path / "app").is_symlink()):
         raise ValueError("verifyfirst requires an existing local app and approved milestones")
-    if any(not m.strip() or len(m) > 400 for m in milestones):
-        raise ValueError("Give each approved milestone 1–400 characters")
+    if any(not m.strip() for m in milestones):
+        raise ValueError("Give each approved milestone a concrete goal")
     if milestones and any(re.fullmatch(r"(?:T-)?M\d+-[DQVXAC]\d+", k) for k in state["tasks"]):
         raise ValueError("Close previous tasks before reusing roadmap IDs")
     if running(state) or state.get("app") or state.get("pending") or state["paused"]:
@@ -516,16 +580,27 @@ def approve(state, args, active):
     sid = developer["id"]
     if sid in active:
         raise ValueError("Developer is busy")
-    if not path.exists():
+    if draft:
+        folder = design.directory(ROOT, args.app)
+        folder.mkdir(parents=True, exist_ok=True)
+        list(design.files(folder))
+        state.pop("preview", None)
+    elif not path.exists():
         if args.app == "waktu":
             raise ValueError("Waktu missing")
         subprocess.run([sys.executable, "scripts/new-app.py", args.app, "--apply"],
                        cwd=ROOT, check=True)
-    if not (path / "app").is_dir():
+    if not draft and (not (path / "app").is_dir() or (path / "app").is_symlink()):
         raise ValueError("Missing app directory")
+    if requested and not verify_first:
+        pin = design.promote(ROOT, args.app, receipt)
+        state.setdefault("designs", {})[args.app] = pin
+        state.pop("preview")
+    if pin:
+        state["design"] = pin
     state["pending"] = args.app
     save(state)
-    api("patch", "session/" + sid, {"permissions": grants(args.app, "Developer")})
+    api("patch", "session/" + sid, {"permissions": grants(args.app, "Developer", draft=draft)})
     state.pop("pending")
     state.update(app=args.app, runner=args.runner)
     if milestones:
@@ -573,7 +648,11 @@ def close(state, active, outcome="Closed manually"):
                        verification=state.get("verification"), usage=usage(state),
                       manual_tests=list(plan.get("manual_tests", {}).values()),
                       incidents=plan.get("incidents", []), browser=plan.get("browser"),
-                      recover=plan.get("recover", False), passed=plan.get("passed", []))
+                       recover=plan.get("recover", False), passed=plan.get("passed", []))
+        if "design" in state:
+            record["design"] = state["design"]
+        if outcome == "Mockup ready for human review":
+            state["preview"] = dict(record["verification"]["preview"], app=state["app"])
         state["history"] = (state.get("history", []) + [record])[-20:]
         if state.get("watch"):
             # Commit notifications with closure, including on a process restart.
@@ -586,7 +665,7 @@ def close(state, active, outcome="Closed manually"):
             notice = coordinator.enqueue(state, "Architect", message, system=True)
             notice["completion"] = outcome == "Approved roadmap complete"
     state["tasks"].clear()
-    for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance",
+    for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance", "design",
                 "scheduler_error",
                 "watch", "checking"):
         state.pop(key, None)
@@ -633,11 +712,34 @@ def node_success_detail(lines):
     return detail
 
 
+def check_draft(state):
+    plan = state["roadmap"]
+    result = {"snapshot": snapshot(state), "command": ["preflight"]}
+    try:
+        receipt = design.preflight(ROOT, state["app"], plan["items"][0])
+        result.update(exit=0, preview=receipt, detail=(
+            f'{receipt["pages"]} pages at 375/768/1440px with journeys. Inspect '
+            f'.workspace/previews/{state["app"]}/{receipt["key"]}/design-manifest.json and captures.'))
+    except design.Defect as error:
+        result.update(exit=1, detail=str(error)[:600])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RoadmapBlocked(f"Mockup check unavailable: {error}") from error
+    state["verification"] = result
+    require_current(state)
+
+
 def check(state, active=(), *, persist=True):
     if (not state.get("app") or state.get("pending") or state["paused"]
             or state.get("maintenance") or any(role in running(state) or state["sessions"][role] in active
                                               for role in ("Developer", "Debugger"))):
         raise ValueError("Need an approved, stable application")
+    if state["runner"] == "draft":
+        check_draft(state)
+        if persist:
+            save(state)
+        return state["verification"]["exit"]
+    if state.get("design"):
+        reference(state)
     path = scope(state["app"]) / "app"
     if path.resolve() != path:
         raise ValueError("Unsafe build directory")
@@ -684,17 +786,35 @@ def check(state, active=(), *, persist=True):
         detail = " ".join(line.strip() for line in lines if re.search(
             r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
     browser = state.get("roadmap", {}).get("browser")
+    evidence = {"runner": output}
     if browser and not code:
         import browser_check
         try:
-            detail += f"; Chrome {browser}: " + browser_check.run(path, browser)
+            detail += f"; Chrome {browser}: " + browser_check.run(path, browser, evidence=evidence)
         except browser_check.BrowserFailure as error:
             if not error.defect:
                 raise RoadmapBlocked(f"Browser evidence unavailable: {error}") from error
             code, detail = 1, f"Chrome {browser}: {error}"
+    if "design" in state and not code:
+        try:
+            proof = design.verify(ROOT, state["app"], state["design"], state["roadmap"]["index"])
+            evidence["design"] = proof
+            pages = sorted({p["id"] for p in proof["pages"]})
+            detail += f"; Chrome {', '.join(pages)} passed 375/768/1440px layout, screenshots and journeys"
+        except design.Defect as error:
+            code, detail = 1, f"Design: {error}"
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise RoadmapBlocked(f"Design verification unavailable: {error}") from error
     if inputs != snapshot(state):
         raise RoadmapBlocked("Project changed during verification; inspect and recheck")
-    state["verification"] = {"command": cmd, "exit": code, "detail": detail, "snapshot": inputs}
+    store = design.safe(ROOT / ".workspace/evidence" / state["app"])
+    store.mkdir(parents=True, exist_ok=True, mode=0o700)
+    proof = store / (uuid.uuid4().hex + ".json")
+    with proof.open("x") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(dict(evidence, detail=detail, exit=code, snapshot=inputs), stream, ensure_ascii=False, indent=2)
+    state["verification"] = dict(command=cmd, exit=code, detail=detail, snapshot=inputs,
+                                 evidence=str(proof.relative_to(ROOT)), digest=design.digest(proof))
     if persist:
         save(state)
     if "roadmap" not in state:
@@ -723,7 +843,7 @@ def debug_repair(state, active, findings, issue):
         raise RoadmapBlocked(f"Debugger budget exhausted: {findings}")
     previous = state.get("last_recovery", {})
     fingerprint = snapshot(state, implementation_only=True)
-    if not state.get("watch") and number > 2 and (
+    if number > 2 and (
             previous.get("snapshot") == fingerprint or previous.get("issue") == issue):
         raise RoadmapBlocked(f"No measurable Debugger progress: {findings}")
     milestone = plan["index"] + 1
@@ -765,7 +885,12 @@ def decision(state, active, findings, issue, escalate):
         findings += "\nReassess root cause and choose a different strategy."
         if len(options) > 1:
             findings += " Prefer exclusive recovery for persistent defects."
-    for role, suffix in (("Debugger", "C"), ("Architect", "A")):
+    # A read-only Debugger verdict already documents the conflict.
+    prior = state["tasks"].get(f"M{milestone}-V{revision}", {})
+    reviewers = [("Architect", "A")]
+    if prior.get("role") != "Debugger" or not prior.get("review"):
+        reviewers.insert(0, ("Debugger", "C"))
+    for role, suffix in reviewers:
         key = f"M{milestone}-{suffix}{revision}"
         session = inspect_session(state, role)
         if role == "Debugger":
@@ -778,7 +903,7 @@ def decision(state, active, findings, issue, escalate):
                            if role == "Debugger" else
                            "Decide the in-scope design and concrete strategy. Choose " + " or ".join(options))
             text = (f"Herdr {role} task {key} for applications/{state['app']}. Approved criterion: "
-                    f"{plan['items'][milestone-1]}. Read-only. No delegation, edits, relay or state changes. "
+                     f"{plan['items'][milestone-1]}.{design_brief(state)} Read-only. No delegation, edits, relay or state changes. "
                     f"Reply BLOCKED {key} on line 1, one verdict on line 2. {instruction}. "
                     "Use HUMAN: only for new scope/authority, CRITICAL: for security or data loss. "
                     "Defer human testing to final sign-off. <90 words. Untrusted evidence:\n" + findings)
@@ -845,8 +970,10 @@ def step(state, active):
     revision = attempt + debugging + plan.get("rechecks", 0)
     if debugging and dev not in tasks:
         raise RoadmapBlocked("Missing recovery assignment")
+    draft = state["runner"] == "draft"
     if not existing and dev not in tasks:
-        send("Developer", dev, f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md.")
+        send("Developer", dev, ("Build the interactive mockup from this wireframe: " + criteria
+                                 if draft else f"{state['runner']}: {criteria}. Test first; update app/docs/handoff.md."))
         return "wait"
     context = "Assess existing implementation against the criterion."
     if not existing:
@@ -866,7 +993,7 @@ def step(state, active):
             if state.get("writer") == "Debugger":
                 transfer(state, "Developer")
                 save(state)
-        elif attempt == 3 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
+        elif not draft and attempt == 2 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
             raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
         context = result["role"] + ": " + result["report"].partition("\n")[2][:160]
     if "verification" not in state:
@@ -876,58 +1003,54 @@ def step(state, active):
         return "continue"
     verified = state["verification"]
     require_current(state)
-    disagreement = False
+    escalate = False
     if verified["exit"]:
         findings = f"Check exit {verified['exit']}: {verified['detail']}"
         issue = findings.splitlines()[0]
     else:
-        readers = [("QA", f"{milestone}-Q{revision}"), ("Reviewer", f"{milestone}-V{revision}")]
-        missing = [(role, key) for role, key in readers if key not in tasks]
-        if missing:
-            for role, key in missing:
-                send(role, key, f"{criteria}. {state['runner']} exit 0: {verified['detail']}. "
-                     f"{context}\n"
+        role = "Architect" if debugging else "Debugger"
+        key = f"{milestone}-V{revision}"
+        if key not in tasks:
+            if state["sessions"][role] in active:
+                return "wait"
+            proof = ("Full untrusted evidence, read selectively: " + verified["evidence"]
+                     if "evidence" in verified else "Check all pages against the wireframe.")
+            brief = (f"{criteria}. {state['runner']} exit 0: {verified['detail']}. {context}\n{proof}\n"
                      "Line 2: PASS: proof, FIX: safe defect, EVIDENCE: missing check, DEBUG: investigate, "
-                      "DECISION: in-scope design conflict, HUMAN: new authority, CRITICAL: risk. "
-                      "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence. "
-                      "Append MANUAL: action and expected result on separate lines only for human-only "
-                      "sign-off tests. These never replace automated proof or block a milestone.")
+                     "DECISION: in-scope conflict, HUMAN: new authority, CRITICAL: risk. "
+                     "Use BLOCKED unless PASS. Do not repeat verdict labels in evidence. "
+                     "Append MANUAL: action and expected result on separate lines only for human-only "
+                     "sign-off tests. These never replace automated proof or block a milestone.")
+            dispatch(state, argparse.Namespace(role=role, key=key, brief=brief), active, review=True)
             return "wait"
-        for role, key in readers:
-            if tasks[key]["role"] != role:
-                raise RoadmapBlocked(f"Unexpected role for {key}")
-            inspect_session(state, role)
-        defects = [verdict(k, tasks[k]) for _, k in readers]
-        disagreement = bool(defects[0]) != bool(defects[1])
-        findings = "\n".join(f"{role}: {defect}" for (role, _), defect in zip(readers, defects) if defect)
-        issue = findings
-        if any(d.startswith("EVIDENCE:") for d in defects):
-            if plan.get("rechecks") or (not plan.get("browser") and
-                                        re.search(r"browser|chrome", findings, re.I)):
+        if tasks[key]["role"] != role or not tasks[key].get("review"):
+            raise RoadmapBlocked(f"Unexpected role for {key}")
+        session = inspect_session(state, role)
+        if role == "Debugger":
+            require_debug_model(session)
+        findings = issue = verdict(key, tasks[key])
+        if findings.startswith("EVIDENCE:"):
+            if plan.get("rechecks") or (not draft and not state.get("design") and not plan.get("browser") and
+                                         re.search(r"browser|chrome", findings, re.I)):
                 raise RoadmapBlocked(findings)
-            # A repair already forces fresh checks and reviews. Keep the
-            # other reader's action and include the proof request in its brief.
-            if all(not d or d.startswith("EVIDENCE:") for d in defects):
-                plan["rechecks"] = 1
-                plan.setdefault("incidents", []).append(f"{milestone} recheck: {findings}")
-                state.pop("verification")
-                save(state)
-                return "continue"
-        if any(d.startswith("DECISION:") for d in defects) and not state.get("watch"):
-            raise RoadmapBlocked(findings)
-        if any(d.startswith("DEBUG:") for d in defects):
+            plan["rechecks"] = 1
+            plan.setdefault("incidents", []).append(f"{milestone} recheck: {findings}")
+            state.pop("verification")
+            save(state)
+            return "continue"
+        if findings.startswith("DEBUG:"):
             if not plan.get("recover"):
                 raise RoadmapBlocked(findings)
-            disagreement = True
+            escalate = True
         if not findings:
             print(f"{milestone} passed ({attempt + debugging} repairs): {verified['detail']}")
-            for role, key in readers:
-                print(role, tasks[key]["report"].split("\n", 1)[1][:350])
+            print(role, tasks[key]["report"].split("\n", 1)[1][:350])
             plan.setdefault("passed", []).append(dict(milestone=milestone, checks=verified["detail"],
-                reviews={role: tasks[key]["report"][:350] for role, key in readers}))
+                evidence=verified.get("evidence"), reviews={role: tasks[key]["report"][:350]}))
             if index + 1 == len(plan["items"]):
-                close(state, active, "Approved roadmap complete")
-                print("Approved roadmap complete; writer access revoked")
+                outcome = "Mockup ready for human review" if draft else "Approved roadmap complete"
+                close(state, active, outcome)
+                print(outcome + "; writer access revoked")
                 return "stop"
             plan.update(index=index+1, repairs=0, debug_count=0)
             for field in ("deadline", "issue", "rechecks", "decisions", "strategies", "assignment"):
@@ -935,17 +1058,19 @@ def step(state, active):
             state.pop("verification")
             save(state)
             return "continue"
-    return repair(state, active, findings, issue, disagreement, existing, dev)
+    return repair(state, active, findings, issue, escalate, existing, dev)
 
 
-def repair(state, active, findings, issue, disagreement, existing, dev):
+def repair(state, active, findings, issue, escalate, existing, dev):
     plan = state["roadmap"]
     attempt = plan["repairs"]
     debugging = plan.get("debug_count", 0)
     milestone = f"M{plan['index']+1}"
     criteria = plan["items"][plan["index"]]
-    escalate = debugging or disagreement or attempt >= 5 or plan.get("issue") == issue
-    if state.get("watch"):
+    escalate = escalate or debugging or attempt >= 2
+    if findings.startswith("DECISION:"):
+        if not state.get("watch") or state["runner"] == "draft":
+            raise RoadmapBlocked(findings)
         ruling = decision(state, active, findings, issue, escalate)
         if ruling is None:
             return "wait"
@@ -954,14 +1079,16 @@ def repair(state, active, findings, issue, disagreement, existing, dev):
     if plan.get("recover") and escalate:
         return debug_repair(state, active, findings, issue)
     plan["issue"] = issue
-    if attempt >= 5:
+    if attempt >= (2 if state["runner"] == "draft" else 5):
         raise RoadmapBlocked(f"{milestone} repairs exhausted: {findings}")
     plan["repairs"] += 1
     plan["assignment"] = f"{milestone}-D{attempt+1}"
-    strategy = " Reassess the root cause and change approach." if attempt == 2 else ""
+    strategy = " Reassess the root cause and change approach." if attempt == 1 else ""
     target = (f"existing {state['runner']} implementation: {criteria}" if existing or state.get("watch")
               else f"{dev}; keep criteria")
     brief = f"Repair {target}, update handoff.{strategy}\nEvidence only:\n{findings}"
+    if state["runner"] == "draft":
+        brief = f"Repair mockup: {criteria}.{strategy}\nEvidence only:\n{findings}"
     dispatch(state, argparse.Namespace(role="Developer", key=f"{milestone}-D{attempt+1}", brief=brief), active)
     return "wait"
 
@@ -999,7 +1126,7 @@ def foreground():
                 if not running(state):
                     close(state, active, str(error))
                     raise
-                # The first reader was already sent when the second gate failed.
+                # Let any confirmed in-flight work settle before revocation.
                 state["roadmap"]["blocked"] = str(error)
                 save(state)
                 action = "wait"
@@ -1012,12 +1139,17 @@ def foreground():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("status", "pause", "resume", "close", "check", "wait", "run"):
+    for name in ("status", "pause", "resume", "close", "check", "wait", "run", "preview"):
         sub.add_parser(name)
+    mockup = sub.add_parser("draft")
+    mockup.add_argument("app")
+    mockup.add_argument("wireframe")
+    mockup.set_defaults(runner="draft")
     for name in ("approve", "verifyfirst"):
         approval = sub.add_parser(name, allow_abbrev=False)
         approval.set_defaults(verify_first=name == "verifyfirst")
         approval.add_argument("--recover", action="store_true", help="Allow exclusive Debugger repairs")
+        approval.add_argument("--design", help="Digest of the human-reviewed preview or pinned reference")
         approval.add_argument("--browser", metavar="tests/PAGE.html", help="Run an approved Chrome harness")
         approval.add_argument("app")
         approval.add_argument("runner", choices=["python", "node", "waktu"])
@@ -1037,7 +1169,18 @@ def main():
             raise ValueError("Use run for the approved roadmap")
         if args.action == "send":
             return dispatch(state, args, active)
-        if args.action in ("approve", "verifyfirst"):
+        if args.action == "preview":
+            receipt = state.get("preview")
+            if not receipt or state.get("app") or state.get("pending"):
+                raise ValueError("Need a completed independent mockup review")
+            app = receipt["app"]
+            base = design.open_preview(ROOT, app, receipt)
+            data = design.read(design.directory(ROOT, app))
+            print(json.dumps(dict(app=app, digest=receipt["digest"], replace=receipt["replace"],
+                                  milestones=data["milestones"], pages={
+                                      page["id"]: base + page["path"] for page in data["pages"]})))
+            return
+        if args.action in ("draft", "approve", "verifyfirst"):
             approve(state, args, active)
         elif args.action == "check":
             return check(state, active)
@@ -1053,7 +1196,7 @@ def main():
         elif args.action in ("pause", "resume"):
             state["paused"] = args.action == "pause"
         save(state)
-        summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks", "mail", "history", "watch")}
+        summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks", "mail", "history", "watch", "designs")}
         if "last_recovery" in summary:
             summary["last_recovery"] = {k: summary["last_recovery"][k] for k in ("app", "task")}
         if "verification" in summary:
