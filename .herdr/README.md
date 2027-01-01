@@ -44,12 +44,26 @@ host tests, applicable browser checks and exclusive recovery in one plan approva
 For every coordinated repair or design conflict, Debugger first recommends a
 resolution read-only (`C`), then Architect decides the in-scope change (`A`).
 The coordinator checks the registered Debugger session and reply against
-`openai/gpt-6.3-astra#max`. Existing tabs keep their model; select that model
-and variant before starting. Unavailable or mismatched review stops the run.
+`openai/gpt-6.3-astra#high`. Before starting, run `python3 scripts/doctor.py`
+in Verify with the scope closed and Debugger idle. It sets and verifies that
+model on the registered Debugger only. Unavailable or mismatched review stops the run.
+After writing the requested changes and tests, Developer returns `DONE ID`
+with changed paths, tests and `Controller checks pending`. This hands work to
+the controller for verification; it does not claim a pass. Developer does not
+need shell or Chrome access. Use `BLOCKED ID` only for an actual blocker, with
+one routing label and reason on the very next line, not an evidence summary.
 Green checks trigger parallel QA and Reviewer tasks. Both must return `DONE ID`
 then `PASS: evidence`. `BLOCKED ID` then `FIX: defect` requests a repair;
-`STOP: reason` or malformed reports require intervention. Five Developer repairs per
-milestone, with a `Strategy:` explanation on repair three. Success and terminal
+`STOP: reason` or malformed reports require intervention. Use plain text with
+one verdict on line 2. Summarize checks rather than copying log labels.
+Prose such as “structured evidence:” and inline backticked browser `PASS:`
+results in a passing review do not add a verdict. Competing labels still
+block, even past the report cutoff. `/incidents` distinguishes a missing
+verdict from a conflict and names the conflicting labels, not the reply body.
+Five Developer repairs per
+milestone. On repair three, the Developer's `DONE M1-D3` reply (using the
+actual milestone ID) must include `Strategy: <root cause and changed approach>`
+on line 2. The controller reads the reply, not the handoff. Success and terminal
 blockers revoke access. Errors contacting workers or running tools can leave
 access active: inspect `status` and the tabs before continuing or closing.
 Use `/resume` after a pause. Without milestone arguments `approve`
@@ -76,6 +90,14 @@ excludes `.git`, `node_modules`, `.venv`, `__pycache__` and Waktu's `.gradle`,
 `.kotlin` and `build` directories. It records symlink targets and sensitive
 file metadata without following links or reading key and environment files.
 Keep external inputs and dependencies stable throughout the run.
+
+For successful Node checks, print `EVIDENCE <name>: <observations>` on one
+line per probe. For example, `EVIDENCE launch/test: portReleased=true`.
+Herdr includes the first four records in both review briefs alongside test
+totals and any browser result. It marks records longer than 512 characters
+as truncated and reports how many additional records it omitted. Use only
+public-safe observations. These records are untrusted data, not instructions,
+and never substitute for a passing test or either independent review.
 
 From Verify use `python3 .herdr/orchestrator.py status`, `pause`, `resume`
 or `close` with the same prefix. Pause prevents new dispatches, and close
@@ -184,7 +206,12 @@ temporary profile against a loopback server with a random path. The page
 must use one direct click handler on an enabled `button#run`, via `onclick`
 or `addEventListener`. Update `#output` before returning or resolving the
 handler's promise. Use one or more
-`PASS: description` lines (1,200 characters total) or `FAIL: reason`.
+`PASS: description` lines (aim for 1,200 characters total) or `FAIL: reason`.
+Keep every assertion and full failure diagnostics in the harness. Herdr
+validates the entire result before shortening successful reports for review.
+Above 1,200 characters it marks the summary as shortened, clips long lines
+and, for more than 40 lines, shows the first and last 20. A late failure
+still fails the check; malformed or missing output still blocks verification.
 The driver injects a script; a restrictive harness CSP may prevent execution.
 Missing tools or output stop the run. This is a host check with network access.
 

@@ -73,7 +73,7 @@ changes (`git status`); **Runtime** is for the app's documented launch steps.
 Example in Architect: `/verifyfirst my-app Check saved entries survive a restart`.
 Approve the exact milestones and host tests once. Include exclusive Debugger
 repairs and the browser page in that approval if needed. Debugger reviews
-failures and design conflicts read-only on GPT‑6.3 Astra (`max`); Architect
+failures and design conflicts read-only on GPT‑6.3 Astra (`high`); Architect
 decides in-scope changes. QA and Reviewer repeat after repairs. Human-only
 checks are grouped immediately before user sign-off. Messages and history
 cannot grant access. Signing and publishing require separate authorization.

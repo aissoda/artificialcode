@@ -10,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
+REPORT_LIMIT = 1200
+
 
 class BrowserFailure(ValueError):
     def __init__(self, message, *, defect=False):
@@ -127,10 +129,27 @@ def run(root, page):
     match = re.search(fr'data-result-{token}="([^"]*)"', result.stdout)
     if result.returncode or not match:
         raise BrowserFailure(f"{page} produced no browser result (exit {result.returncode})")
-    report = unquote(match[1]).strip()
-    if re.search(r"(?im)^\s*FAIL:", report):
-        raise BrowserFailure(report[:1000], defect=True)
-    if not report or len(report) > 1200 or not all(
-            re.fullmatch(r"PASS:\s*\S.*", line) for line in report.splitlines()):
-        raise BrowserFailure(f"Expected concise PASS lines in #output: {report[:200]}")
-    return report
+    return browser_report(unquote(match[1]))
+
+
+def browser_report(text):
+    """Validate every line before shortening successful evidence for review."""
+    report = text.strip()
+    lines = report.splitlines()
+    for index, line in enumerate(lines):
+        if line.lstrip().upper().startswith("FAIL:"):
+            raise BrowserFailure("\n".join(lines[index:])[:1000], defect=True)
+    if not lines or not all(re.fullmatch(r"PASS:\s*\S.*", line) for line in lines):
+        raise BrowserFailure(f"Expected PASS lines in #output: {report[:200]}")
+    if len(report) <= REPORT_LIMIT:
+        return report
+
+    # Keep both initial and final checks visible, with room for each label.
+    sample = lines if len(lines) <= 40 else lines[:20] + lines[-20:]
+    notice = f"PASS: {len(lines)} lines reported [shortened; showing {len(sample)}]"
+    width = (REPORT_LIMIT - len(notice)) // len(sample) - 1
+    summary = [notice]
+    for line in sample:
+        line = "PASS: " + line[5:].strip()
+        summary.append(line if len(line) <= width else line[:width-1] + "…")
+    return "\n".join(summary)

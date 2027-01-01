@@ -94,6 +94,48 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             browser.run(self.root, "tests/page.html")
 
+    def test_browser_compacts_only_valid_success_reports(self):
+        import browser_check as browser
+        exact = "PASS: " + "x" * 1194
+        self.assertEqual(browser.browser_report(exact), exact)
+        for text in (exact + "x", "\n".join(f"PASS: stage {n} · " + "x" * 70 for n in range(30)),
+                     "PASS: first\n" + exact + "\nPASS: final 7/7", "PASS: ok\n" * 300):
+            with self.subTest(length=len(text)):
+                report = browser.browser_report(text)
+                self.assertLessEqual(len(report), 1200)
+                self.assertTrue(all(line.startswith("PASS: ") for line in report.splitlines()))
+                self.assertIn("shortened", report)
+                if "final 7/7" in text:
+                    self.assertIn("PASS: first", report)
+                    self.assertIn("PASS: final 7/7", report)
+        for suffix, defect in (("FAIL: late failure", True), ("not run", False),
+                               ("PASS: ", False), ("\nPASS: ok", False)):
+            with self.subTest(suffix=suffix), self.assertRaises(browser.BrowserFailure) as failure:
+                browser.browser_report(exact + "\n" + suffix)
+            self.assertEqual(failure.exception.defect, defect)
+            if defect:
+                self.assertIn("FAIL: late failure", str(failure.exception))
+
+    def test_headless_browser_shortens_long_success_but_not_a_late_failure(self):
+        import browser_check as browser
+        if not browser.chrome():
+            self.skipTest("Chrome unavailable")
+        (self.root / "tests").mkdir()
+        page = self.root / "tests/page.html"
+        for last in ("PASS: done", "FAIL: late failure"):
+            page.write_text('<button id="run">run</button><pre id="output"></pre>'
+                            '<script>document.querySelector("#run").onclick=()=>{'
+                            'document.querySelector("#output").textContent='
+                            f'"PASS: stage\\n".repeat(150)+"{last}"'
+                            '}</script>')
+            if last.startswith("PASS"):
+                result = browser.run(self.root, "tests/page.html")
+                self.assertLessEqual(len(result), 1200)
+                self.assertIn("shortened", result)
+            else:
+                with self.assertRaisesRegex(browser.BrowserFailure, "FAIL: late failure"):
+                    browser.run(self.root, "tests/page.html")
+
     def test_headless_browser_executes_and_rejects_failed_or_absent_evidence(self):
         import browser_check as browser
         if not browser.chrome():

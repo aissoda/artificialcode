@@ -39,7 +39,7 @@ class Roadmap(unittest.TestCase):
         self.failures = set()
         self.pause_after = None
         self.lost = None
-        self.debug_model = dict(providerID="openai", id="gpt-6.3-astra", variant="max")
+        self.debug_model = team.role_model("Debugger")
 
     @property
     def state(self):
@@ -473,6 +473,48 @@ class Roadmap(unittest.TestCase):
         for _, text in self.jobs[1:]:
             self.assertIn("PASS: CSP blocked", text)
 
+    def test_node_probe_records_reach_both_readers_with_totals_and_browser_result(self):
+        launch = "EVIDENCE failed-launch/unchanged-driver: observed=ENOENT portReleased=true"
+        pipe = "EVIDENCE devtools-pipe-interruption/unchanged-driver: observed=SIGKILL rootRemoved=true"
+        for prefix, marker in (("", "ℹ"), ("# ", "#")):
+            with self.subTest(reporter=marker):
+                self.jobs.clear()
+                self.cli("verifyfirst", "demo", "node", "Check probes", "--browser", "tests/recovery.html")
+                output = "\n".join([prefix + launch, prefix + "ordinary log", prefix + pipe,
+                                    f"{marker} tests 59", f"{marker} pass 59", f"{marker} skipped 0"])
+                with patch.object(team.subprocess, "Popen") as spawn, \
+                        patch("browser_check.run", return_value="PASS: recovery"):
+                    process = spawn.return_value.__enter__.return_value
+                    process.returncode = 0
+                    process.communicate.return_value = (output, None)
+                    self.cli("run")
+                self.assertEqual([role for role, _ in self.jobs], ["QA", "Reviewer"])
+                for _, brief in self.jobs:
+                    for expected in (launch, pipe, "pass 59", "skipped 0", "PASS: recovery", "untrusted"):
+                        self.assertIn(expected, brief)
+                    self.assertNotIn("ordinary log", brief)
+
+    def test_node_probe_output_is_bounded_and_cannot_supply_a_pass(self):
+        state = dict(self.state, app="demo", runner="node")
+        output = ("EVIDENCE: not a named record\nlog EVIDENCE hidden: unrelated\n"
+                  "EVIDENCE long: pass 99 " + "x" * 3000 + "tail\n" +
+                  "".join(f"EVIDENCE probe-{i}: value\n" for i in range(10)))
+        with patch.object(team.subprocess, "Popen") as spawn, patch("builtins.print"):
+            process = spawn.return_value.__enter__.return_value
+            process.returncode = 0
+            process.communicate.return_value = (output, None)
+            self.assertNotEqual(team.check(state), 0)
+            process.communicate.return_value = (output + "# pass 1\n", None)
+            self.assertEqual(team.check(state), 0)
+        detail = state["verification"]["detail"]
+        self.assertIn("# pass 1", detail)
+        self.assertIn("EVIDENCE long:", detail)
+        self.assertIn("truncated", detail)
+        self.assertIn("omitted", detail)
+        self.assertLess(len(detail), 2500)
+        for excluded in ("not a named record", "unrelated", "tail", "probe-9"):
+            self.assertNotIn(excluded, detail)
+
     def test_interrupted_transfer_forces_close(self):
         self.approve("Add totals", "--recover")
         self.replies["M1-Q0"] = "BLOCKED M1-Q0\nFIX: wrong total"
@@ -567,6 +609,7 @@ class Roadmap(unittest.TestCase):
         self.cli("run")
         self.assertIn("tests/recovery.html", self.jobs[0][1])
         self.assertIn("#output", self.jobs[0][1])
+        self.assertIn("1,200 characters", self.jobs[0][1])
 
     def test_browser_failure_and_missing_check_are_distinct(self):
         import browser_check
@@ -727,8 +770,9 @@ class Roadmap(unittest.TestCase):
         suite.write_text(skipped)
         self.assertNotEqual(team.check(state), 0)
         self.assertIn("No passing tests", state["verification"]["detail"])
-        suite.write_text(skipped + "test('ok', () => {});\n")
+        suite.write_text(skipped + "test('ok', () => console.log('EVIDENCE sample: ran=true'));\n")
         self.assertEqual(team.check(state), 0)
+        self.assertIn("EVIDENCE sample: ran=true", state["verification"]["detail"])
 
     def test_repairs_share_a_bound_and_change_strategy(self):
         self.approve("Add totals")
@@ -741,10 +785,33 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(len(repairs), 5)
         self.assertIn("rounding", repairs[0])
         self.assertIn("negative input", repairs[0])
-        self.assertIn("Strategy:", repairs[2])
+        self.assertIn("\nDONE M1-D3\nStrategy: ", repairs[2])
+        for prompt in repairs[:2] + repairs[3:]:
+            self.assertNotIn("\nStrategy:", prompt)
         self.assertTrue(all(len(text) < 1100 for text in repairs))
         self.assertEqual(len(self.jobs), 8)
         self.assertFalse(self.permissions)
+
+    def test_third_repair_reply_template_leads_to_checks_and_both_reviews(self):
+        import coordinator as c
+        self.approve("Add totals")
+        self.failures = {"M1-D0", "M1-D1", "M1-D2"}
+        for n in range(3):
+            self.replies[f"M1-A{n}"] = f"BLOCKED M1-A{n}\nFIX: investigate rounding case {n}"
+        self.replies["M1-D3"] = (
+            "DONE M1-D3\nStrategy: Floating point drift; sum integer cents instead.\n"
+            "Changed paths: tests/test_total.py\nTests: fractional totals\nController checks pending.")
+        c.start(self.state)
+        record = self.drive()
+        prompt = [text for role, text in self.jobs if role == "Developer"][-1]
+        template = prompt.split("Architect ruling:")[-1]
+        self.assertIn("\nDONE M1-D3\nStrategy: ", template)
+        self.assertIn("\nChanged paths:", template)
+        self.assertIn("\nController checks pending", template)
+        self.assertIn("BLOCKED M1-D3", template)
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual(record["verification"]["exit"], 0)
+        self.assertEqual([role for role, _ in self.jobs[-2:]], ["QA", "Reviewer"])
 
     def test_strategy_evidence_required_after_two_repairs(self):
         self.approve("Add totals")
@@ -754,6 +821,53 @@ class Roadmap(unittest.TestCase):
             self.cli("run")
         self.assertEqual(len(self.jobs), 4)
         self.assertFalse(self.permissions)
+
+    def test_review_prose_is_not_a_second_verdict_or_a_reason_to_resend(self):
+        import coordinator as c
+        self.approve("Add totals", "--recover")
+        self.replies.update({
+            "M1-Q0": "DONE M1-Q0\nPASS: Browser evidence: 26 stages passed, including `PASS: totals`.",
+            "M1-V0": "DONE M1-V0\nPASS: Structured evidence: totals agree.\nMANUAL: Check contrast",
+        })
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual(record["manual_tests"], ["Check contrast"])
+        self.assertEqual([role for role, _ in self.jobs], ["Developer", "QA", "Reviewer"])
+        for (_, brief), key in zip(self.jobs[1:], ("M1-Q0", "M1-V0")):
+            self.assertIn(f"DONE {key}\nPASS: ", brief)
+            self.assertIn(f"BLOCKED {key}", brief)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_architect_can_describe_structured_evidence_in_a_repair(self):
+        import coordinator as c
+        self.approve("Add totals")
+        self.failures.add("M1-D0")
+        self.replies["M1-A0"] = "BLOCKED M1-A0\nFIX: Supply structured evidence: test the sum."
+        c.start(self.state)
+        self.assertEqual(self.drive()["outcome"], "Approved roadmap complete")
+        self.assertIn("test the sum", self.jobs[3][1])
+
+    def test_verdict_diagnostics_distinguish_missing_and_conflicting_without_echoing_body(self):
+        for body, reason in (
+                ("Only private-note", "Missing verdict"),
+                ("PASS: private-note; EVIDENCE: rerun", "Conflicting verdicts: PASS, EVIDENCE"),
+                ("PASS: private-note; evidence: rerun", "Conflicting verdicts: PASS, EVIDENCE"),
+                ("PASS: private-note; fix: wrong sum", "Conflicting verdicts: PASS, FIX"),
+                ("PASS: private-note\nEVIDENCE: missing check", "Conflicting verdicts: PASS, EVIDENCE"),
+                ("PASS: private-note " + "x" * 1300 + "\nDEBUG: inspect", "Conflicting verdicts: PASS, DEBUG"),
+                ("PASS: private-note `FIX: wrong sum`", "Conflicting verdicts: PASS, FIX")):
+            with self.subTest(reason=reason):
+                self.jobs.clear()
+                self.approve("Add totals")
+                self.replies["M1-Q0"] = "DONE M1-Q0\n" + body
+                with self.assertRaisesRegex(ValueError, "M1-Q0"):
+                    self.cli("run")
+                record = self.state["history"][-1]
+                self.assertIn(reason, record["outcome"])
+                self.assertNotIn("private-note", record["outcome"])
+                self.assertEqual(len(self.jobs), 3)
+                self.assertFalse(self.permissions or self.debug_permissions)
 
     def test_conflicting_verdict_does_not_pass(self):
         self.approve("Add totals", "Export CSV")
@@ -1065,7 +1179,7 @@ class Roadmap(unittest.TestCase):
         self.assertEqual([r for r, _ in self.jobs].count("Developer"), 2)
         self.assertFalse(self.permissions or self.debug_permissions)
 
-    def test_conflict_refuses_downgraded_model_and_invalid_advice(self):
+    def test_conflict_rejects_max_debugger_reply(self):
         import coordinator as c
         self.approve("Total")
         self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: rounding?"
@@ -1075,20 +1189,20 @@ class Roadmap(unittest.TestCase):
         c.tick()
         self.assertEqual(self.pending, ["Debugger"])
         self.finish()
-        self.messages["Debugger"][0]["model"] = dict(self.debug_model, variant="high")
+        self.messages["Debugger"][0]["model"] = dict(self.debug_model, variant="max")
         record = self.drive()
         self.assertIn("model", record["outcome"].lower())
         self.assertNotIn("Architect", [r for r, _ in self.jobs])
         self.assertFalse(self.permissions)
 
-    def test_wrong_debugger_model_prevents_conflict_dispatch(self):
+    def test_max_debugger_session_prevents_conflict_dispatch(self):
         import coordinator as c
-        self.debug_model["variant"] = "high"
+        self.debug_model["variant"] = "max"
         self.approve("Total")
         self.replies["M1-D0"] = "BLOCKED M1-D0\nDECISION: rounding?"
         c.start(self.state)
         record = self.drive()
-        self.assertIn("model", record["outcome"].lower())
+        self.assertIn("require openai/gpt-6.3-astra#high", record["outcome"])
         self.assertEqual(len(self.jobs), 1)
 
     def test_final_manual_list_deduplicated_across_reviews_and_milestones(self):
@@ -1171,6 +1285,52 @@ class Roadmap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "advisory"):
             self.approve("New scope")
         self.assertFalse(self.permissions)
+
+    def test_developer_hands_pending_checks_to_controller_on_initial_work_and_repair(self):
+        import coordinator as c
+        self.approve("Total")
+        self.failures.add("M1-D0")
+        for key in ("M1-D0", "M1-D1"):
+            self.replies[key] = f"DONE {key}\nChanged tests/test_total.py. Controller checks pending."
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual(record["verification"]["exit"], 0)
+        self.assertEqual([role for role, _ in self.jobs],
+                         ["Developer", "Debugger", "Architect", "Developer", "QA", "Reviewer"])
+        for key, index in (("M1-D0", 0), ("M1-D1", 3)):
+            prompt = self.jobs[index][1]
+            self.assertIn(f"DONE {key}", prompt)
+            self.assertIn("Controller checks pending", prompt)
+            self.assertIn(f"BLOCKED {key}", prompt)
+            self.assertIn("line 2", prompt)
+            self.assertIn("DECISION:", prompt)
+            self.assertIn("CRITICAL:", prompt)
+        for role, prompt in self.jobs:
+            if role != "Developer":
+                self.assertNotIn("The controller runs checks after DONE", prompt)
+
+    def test_blocked_evidence_is_not_reinterpreted_as_completed_work(self):
+        import coordinator as c
+        self.approve("Total")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\n\nEvidence: Edited tests. Controller checks pending."
+        c.start(self.state)
+        record = self.drive()
+        self.assertIn("Inspect M1-D0", record["outcome"])
+        self.assertIsNone(record["verification"])
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_developer_permission_blocker_still_stops_before_checks(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nHUMAN: Missing edit permission"
+        c.start(self.state)
+        record = self.drive()
+        self.assertIn("HUMAN:", record["outcome"])
+        self.assertIsNone(record["verification"])
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.permissions or self.debug_permissions)
 
     def test_coordinator_blocked_writer_gets_in_scope_decision(self):
         import coordinator as c

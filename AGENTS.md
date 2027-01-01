@@ -21,7 +21,7 @@ Waktu's Android project is `applications/waktu/app/`.
 - In Herdr allow up to two independent workers, otherwise one. Use focused
   briefs and failure excerpts. Bundle scoped edits, tests, browser checks and
   exclusive recovery as applicable in one plan approval. For coordinated work,
-  Debugger reviews conflicts and failures read-only at maximum reasoning before
+  Debugger reviews conflicts and failures read-only on Astra (`high`) before
   Architect decides all in-scope design changes and repairs. Change strategy
   on repeats. Allow five Developer repairs per milestone; only with `--recover`
   may Architect assign exclusive Debugger repairs (five starts in one hour).

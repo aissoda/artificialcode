@@ -24,8 +24,11 @@ python3 .herdr/bootstrap.py --apply
 ```
 
 - `scripts/verify.py` tests the development environment, not your future app.
-- `scripts/doctor.py` checks the required tools, agent files and model
-  selections. It does not test live inference or quota.
+- `scripts/doctor.py` checks the required tools, agent files and model availability.
+  With the scope closed and Debugger idle, it sets the registered Debugger to
+  **GPT-6.3 Astra High** and verifies the selection. It never selects Max, changes
+  other tabs, or tests live inference or quota. Before bootstrap there is no
+  session to update.
 - `bootstrap.py` previews missing tabs. Re-running it with `--apply` creates
   the local OpenCode sessions and adds only the missing tabs.
 
@@ -36,7 +39,7 @@ tabs:
 |---|---|---|
 | Architect | GPT-6.2 Sol, high | Plans and delegates |
 | Developer | GPT-6 Luna, medium | Implements the approved app |
-| Debugger | GPT-6.3 Astra Fast, high | Diagnoses stalls and takes over approved repairs |
+| Debugger | GPT-6.3 Astra, high | Diagnoses stalls and takes over approved repairs |
 | Researcher | DeepSeek V4.1 Flash Free, low | Public questions only |
 | Reviewer | GPT-6.2 Sol, high | Independent review of named changes |
 | QA | GPT-6 Luna, medium | Compares requirements with actual check evidence |
@@ -129,7 +132,7 @@ alone while it runs so the reviews match the tested code.
    Node and Python must exit successfully with at least one passing test.
    A suite that skips every test goes back to Developer.
 3. **Debugger reviews failures and design conflicts read-only** on GPT‑6.3
-   Astra (`max`). Architect decides the in-scope design and repair strategy.
+   Astra (`high`). Architect decides the in-scope design and repair strategy.
    After a pass, QA checks acceptance evidence and Reviewer independently
    inspects the changes for regressions, security risks and missing tests.
 4. **Architect assigns repairs.** The controller combines both reviews into

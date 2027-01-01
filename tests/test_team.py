@@ -24,8 +24,8 @@ class Team(unittest.TestCase):
         self.assertEqual(list(self.team.ROLES),
                          ["Architect", "Developer", "Researcher", "Reviewer", "QA", "Debugger"])
         self.assertEqual([v["model"].split("#")[1] for v in self.team.ROLES.values()],
-                         ["high", "medium", "low", "high", "medium", "max"])
-        self.assertEqual(self.team.ROLES["Debugger"]["model"], "openai/gpt-6.3-astra#max")
+                         ["high", "medium", "low", "high", "medium", "high"])
+        self.assertEqual(self.team.ROLES["Debugger"]["model"], "openai/gpt-6.3-astra#high")
 
     def test_history_excludes_private_data(self):
         import history
@@ -54,6 +54,8 @@ class Team(unittest.TestCase):
             with patch.object(t, "ROOT", root), patch.object(t, "STATE", root / ".workspace/sessions/team.json"), \
                     patch.object(t, "api", side_effect=request) as api, patch("builtins.print"):
                 sessions = t.provision()
+                self.assertEqual(saved[sessions["Debugger"]]["model"],
+                                 dict(providerID="openai", id="gpt-6.3-astra", variant="high"))
                 saved[sessions["QA"]]["model"]["variant"] = "high"
                 self.assertEqual(t.provision(), sessions)
                 self.assertEqual(sum(c.args[0] == "post" for c in api.call_args_list), 6)

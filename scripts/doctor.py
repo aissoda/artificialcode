@@ -1,13 +1,43 @@
-"""Check required local tools and the loaded project agents without inference."""
+"""Check local tools and agents, and align the idle Debugger without inference."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / ".herdr"))
-from bootstrap import binary
-from orchestrator import ROLES, api
+import orchestrator as team
+from orchestrator import ROLES, api, binary
+
+DEBUGGER_MODEL = "openai/gpt-6.3-astra#high"
+
+
+def align_debugger():
+    if not team.STATE.exists():
+        return "not registered yet; bootstrap will use " + DEBUGGER_MODEL
+    with team.locked() as state:
+        sessions = state["sessions"]
+        if "Debugger" not in sessions:
+            return "not registered yet; bootstrap will use " + DEBUGGER_MODEL
+        sid = sessions["Debugger"]
+        if not re.fullmatch(r"ses_[A-Za-z0-9]+", sid) or list(sessions.values()).count(sid) != 1:
+            raise ValueError("Invalid or shared Debugger session")
+        session = team.inspect_session(state, "Debugger")
+        target = team.role_model("Debugger")
+        if session.get("model") == target:
+            return "already using " + DEBUGGER_MODEL
+        if (any(state.get(k) for k in ("app", "roadmap", "checking", "pending", "maintenance", "paused"))
+                or team.running(state) or api("get", f"session/{sid}/permission")
+                or sid in api("get", "session/active")):
+            raise ValueError("Run doctor again with a closed scope and an idle Debugger")
+        api("post", f"session/{sid}/model", {"model": target})
+        team.require_debug_model(team.inspect_session(state, "Debugger"))
+        return "updated and verified " + DEBUGGER_MODEL
+
+
+if ROLES["Debugger"]["model"] != DEBUGGER_MODEL:
+    raise SystemExit(f"Debugger: .herdr/workspace.json must specify {DEBUGGER_MODEL}")
 
 for name in ("git", "hc", "herdr-app", "opencode"):
     print(name, binary(name))
@@ -30,4 +60,8 @@ for role, settings in ROLES.items():
     print(role, settings["model"])
 if subprocess.call([binary("herdr-app"), "ls"], stdout=subprocess.DEVNULL):
     raise SystemExit("Desktop unavailable. Quit and reopen Herdr, then retry.")
+try:
+    print("Debugger session:", align_debugger())
+except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+    raise SystemExit(f"Cannot confirm Debugger {DEBUGGER_MODEL}: {error}")
 print("Desktop reachable. Model quota and inference not tested.")
