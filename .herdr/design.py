@@ -92,13 +92,15 @@ def validate(data):
             widths = flow.get("widths", WIDTHS)
             if not isinstance(widths, list) or not widths or any(w not in WIDTHS for w in widths):
                 raise Defect("Journey widths must be a nonempty subset of 375, 768 and 1440")
+            actions = {"click", "fill", "select", "press"}
             for step in flow["steps"]:
-                if (not isinstance(step, dict) or len(set(step) & {"click", "fill", "press", "visible", "hidden"}) != 1
-                        or not all(text(v) for v in step.values()) or ("fill" in step and "value" not in step)
-                        or set(step) - {"click", "fill", "value", "press", "visible", "hidden", "text"}):
-                    raise Defect("Use click, fill + value, press, visible [+ text] or hidden steps")
+                if (not isinstance(step, dict) or len(set(step) & (actions | {"visible", "hidden"})) != 1
+                        or not all(text(v) for v in step.values())
+                        or ({"fill", "select"} & set(step) and "value" not in step)
+                        or set(step) - actions - {"value", "visible", "hidden", "text"}):
+                    raise Defect("Use click, fill/select + value, press, visible [+ text] or hidden steps")
             if not (set(flow["steps"][-1]) & {"visible", "hidden"}
-                    and any(set(s) & {"click", "fill", "press"} for s in flow["steps"])):
+                    and any(set(s) & actions for s in flow["steps"])):
                 raise Defect("Each journey needs an action and a final observable result")
     for item in data["milestones"]:
         if (not isinstance(item, dict) or not text(item.get("goal")) or not item.get("pages")
@@ -112,11 +114,18 @@ def validate(data):
 
 def server(site, token):
     class Static(browser_check.handler(site, None, token)):
+        def do_CONNECT(self):
+            # Chrome sends non-preview connections to this non-forwarding server.
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def end_headers(self):
             self.send_header("Content-Security-Policy",
                              "default-src 'self' data:; script-src 'self' 'unsafe-inline'; "
                              "style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; "
-                             "frame-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'none'")
+                             "frame-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'none'; "
+                             "sandbox allow-scripts allow-same-origin allow-forms")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
@@ -152,13 +161,13 @@ def browser(root, **request):
         return report
 
 
-def capture(root, site, pages, target):
+def capture(root, site, pages, target, *, deferred=()):
     for page in pages:
         path = safe(site / re.split("[?#]", page["path"])[0])
         if not path.is_file():
             raise Defect("Missing page " + page["path"])
     with serving(site) as url:
-        return browser(root, url=url, pages=pages, widths=WIDTHS, target=str(target))
+        return browser(root, url=url, pages=pages, widths=WIDTHS, target=str(target), deferred=deferred)
 
 
 def read(folder):
@@ -178,6 +187,11 @@ def destinations(root, app, site):
                 or path.suffix.lower() not in ASSETS):
             raise Defect(f"Expected a static frontend asset: {name}")
         dest = safe(target / name)
+        for parent in dest.parents:
+            if parent.exists():
+                if not parent.is_dir():
+                    raise ValueError(f"Blocked destination directory for {name}")
+                break
         if dest.exists() and (not dest.is_file() or dest.stat().st_nlink != 1):
             raise ValueError(f"Unsafe destination {name}")
         result[str(name)] = digest(dest) if dest.exists() else None
@@ -234,7 +248,8 @@ def documents(record):
                               + skeleton + f"<ol>{labels}</ol><p>{esc(page['instructions'])}</p><ul>{actions}</ul>")
 
 
-def promote(root, app, receipt):
+def promote(root, app, receipt, *, publish=None):
+    """Stage the reference, replacements and backups before touching app files."""
     store = preview(root, app, receipt)
     site = store / "frontend"
     record = json.loads((store / "design-manifest.json").read_text())
@@ -243,29 +258,68 @@ def promote(root, app, receipt):
     number = 1 + max((int(p.name[1:]) for p in parent.iterdir() if re.fullmatch("v[0-9]+", p.name)), default=0)
     folder = safe(parent / f"v{number:03d}")
     with tempfile.TemporaryDirectory(dir=parent) as temp:
-        stage = Path(temp) / "release"
+        work = Path(temp)
+        stage = work / "release"
         shutil.copytree(store, stage)
+        if fingerprint(stage) != receipt["digest"]:
+            raise ValueError("Reviewed preview changed during staging")
         browser(root, documents=dict(documents(record)), target=str(stage))
-        if (destinations(root, app, site) != record["targets"] or preview(root, app, receipt) != store
-                or fingerprint(stage / "frontend") != fingerprint(site)):
-            raise ValueError("Approved files or destinations changed")
-        # Keep a local copy of every overwritten file, separate from published references.
+        target = safe(root / "applications" / app / "app")
+        replacements = work / "next"
+        shutil.copytree(stage / "frontend", replacements)
+        previous = work / "previous"
+        previous.mkdir(mode=0o700)
         backup = safe(root / ".workspace/backups" / app / folder.name)
-        targets = [(site / name, safe(root / "applications" / app / "app" / name))
-                   for name in record["targets"]]
-        for name, (_, dest) in zip(record["targets"], targets):
-            if dest.exists():
-                saved = safe(backup / name)
+        if backup.exists():
+            raise ValueError(f"Inspect existing backup before retrying: {backup}")
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        if destinations(root, app, site) != record["targets"]:
+            raise ValueError("Approved destinations changed")
+        for name, original in record["targets"].items():
+            if original is not None:
+                saved = previous / name
                 saved.parent.mkdir(parents=True, exist_ok=True)
-                with saved.open("xb") as stream:
-                    stream.write(dest.read_bytes())
-        stage.rename(folder)
-        for src, dest in targets:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
-                f.write(src.read_bytes())
-            os.replace(f.name, dest)
-    return dict(version=folder.name, digest=fingerprint(folder))
+                shutil.copy2(target / name, saved)
+                if digest(saved) != original:
+                    raise ValueError(f"Destination changed during backup: {name}")
+        preview(root, app, receipt)
+        if fingerprint(replacements) != fingerprint(site):
+            raise ValueError("Approved files changed")
+        pin = dict(version=folder.name, digest=fingerprint(stage))
+        installed, created = [], []
+        published = False
+        previous.rename(backup)
+        try:
+            for name, original in record["targets"].items():
+                dest = safe(target / name)
+                for parent_dir in reversed(dest.parents):
+                    if not parent_dir.exists():
+                        parent_dir.mkdir()
+                        created.append(parent_dir)
+                if (digest(dest) if dest.exists() else None) != original:
+                    raise ValueError(f"Destination changed: {name}")
+                os.replace(replacements / name, dest)
+                installed.append(name)
+            stage.rename(folder)
+            published = True
+            if publish:
+                publish(pin)
+        except BaseException:
+            if published:
+                folder.rename(stage)
+            for name in reversed(installed):
+                dest = safe(target / name)
+                if digest(dest) != digest(stage / "frontend" / name):
+                    raise ValueError(f"Concurrent edit detected; inspect backup: {backup}")
+                if record["targets"][name] is None:
+                    dest.unlink()
+                else:
+                    os.replace(backup / name, dest)
+            for directory_path in reversed(created):
+                directory_path.rmdir()
+            backup.rename(previous)
+            raise
+    return pin
 
 
 def checked(root, app, pin):
@@ -286,7 +340,8 @@ def verify(root, app, pin, index):
     reference = {(p["id"], p["width"]): p for p in record["proof"]["pages"]}
     results = safe(root / ".workspace/comparisons" / app / uuid.uuid4().hex)
     results.mkdir(parents=True)
-    report = capture(root, root / "applications" / app / "app", pages, results)
+    deferred = [p["path"] for p in record["pages"] if p not in pages]
+    report = capture(root, root / "applications" / app / "app", pages, results, deferred=deferred)
     if report["browser"] != record["proof"]["browser"]:
         raise ValueError("Chrome version changed; verify environment before comparing")
     if len(report["pages"]) != len(pages) * len(WIDTHS):

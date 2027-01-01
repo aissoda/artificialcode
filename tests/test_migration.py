@@ -102,3 +102,17 @@ class Migration(unittest.TestCase):
         self.run_migration(rollback=True)
         self.assertFalse(self.tabs["Reviewer"]["settled"])
         self.assertFalse(self.tabs["Researcher"]["settled"])
+
+    def test_interrupted_backup_does_not_block_migration_or_rollback(self):
+        backup = self.registry.with_name("team.v1.json")
+        def interrupted(data, stream, **kwargs):
+            stream.write('{"registry":')
+            raise OSError("no space")
+        with patch.object(bootstrap.json, "dump", interrupted), self.assertRaises(OSError):
+            self.run_migration()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(backup.exists())
+        self.run_migration()
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.run_migration(rollback=True)
+        self.assertEqual(json.loads(self.registry.read_text()), self.state)

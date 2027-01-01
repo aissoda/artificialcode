@@ -7,11 +7,16 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const job = JSON.parse(readFileSync(0, 'utf8'));
+// The static server rejects proxy requests and never forwards them. This also
+// covers new targets before CDP can attach. Only the preview origin goes direct.
+const local = job.url && new URL(job.url).origin;
 const chrome = spawn(job.chrome, ['--headless', '--remote-debugging-pipe', '--no-first-run',
   '--disable-background-networking', '--disable-sync', '--disable-extensions', '--disable-gpu',
+  ...(local ? [`--proxy-server=${local}`, `--proxy-bypass-list=<-loopback>;${local}`] : []),
   '--force-color-profile=srgb', `--user-data-dir=${job.profile}`, 'about:blank'],
   {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
 const pending = new Map();
+const listeners = new Map();
 let id = 0, buffer = '';
 chrome.stdio[4].setEncoding('utf8');
 chrome.stdio[4].on('data', chunk => {
@@ -19,6 +24,10 @@ chrome.stdio[4].on('data', chunk => {
   buffer = messages.pop();
   for (const msg of messages) {
     const reply = JSON.parse(msg);
+    if (reply.method) {
+      listeners.get(reply.sessionId)?.(reply);
+      continue;
+    }
     pending.get(reply.id)?.(reply);
     pending.delete(reply.id);
   }
@@ -40,14 +49,47 @@ async function tab() {
   const {browserContextId} = await send('Target.createBrowserContext');
   const {targetId} = await send('Target.createTarget', {url:'about:blank', browserContextId});
   const {sessionId} = await send('Target.attachToTarget', {targetId, flatten:true});
-  const call = (method, params) => send(method, params, sessionId);
+  let failure;
+  const call = async (method, params) => {
+    if (failure) throw failure;
+    try {
+      const result = await send(method, params, sessionId);
+      if (failure) throw failure;
+      return result;
+    } catch (e) {
+      throw failure || e;
+    }
+  };
+  if (local) {
+    listeners.set(sessionId, ({method,params}) => {
+      if (method === 'Page.windowOpen') failure = new Defect('Unexpected popup in preview');
+      if (method === 'Page.frameNavigated' && !params.frame.url.startsWith(job.url))
+        failure = new Defect('Navigation outside the local preview');
+      if (method !== 'Fetch.requestPaused') return;
+      const {requestId,request} = params;
+      const allowed = request.url.startsWith(job.url);
+      if (!allowed) failure = new Defect('Navigation outside the local preview');
+      const action = allowed ? send('Fetch.continueRequest', {requestId}, sessionId)
+        : send('Fetch.failRequest', {requestId,errorReason:'BlockedByClient'}, sessionId);
+      action.catch(e => { failure ??= e; });
+    });
+    await call('Page.enable');
+    await call('Fetch.enable', {patterns:[{resourceType:'Document',requestStage:'Request'}]});
+    await call('Page.addScriptToEvaluateOnNewDocument', {
+      source:'window.open = () => { window.__herdrPopup = true; return null; };'
+    });
+  }
   const evaluate = async (fn, arg) => {
     const response = await call('Runtime.evaluate', {
       expression:`(${fn})(${JSON.stringify(arg)})`, awaitPromise:true, returnByValue:true});
     if (response.exceptionDetails) throw new Defect(response.exceptionDetails.exception?.description || 'Page error');
     return response.result.value;
   };
-  return {call, evaluate, close: () => send('Target.disposeBrowserContext', {browserContextId})};
+  return {call, evaluate, close: async () => {
+    await send('Target.disposeBrowserContext', {browserContextId});
+    listeners.delete(sessionId);
+    if (failure) throw failure;
+  }};
 }
 
 async function printDocs() {
@@ -72,7 +114,7 @@ async function until(test, problem) {
 }
 
 function element(step) {
-  const selector = step.click || step.fill || step.visible || step.hidden;
+  const selector = step.click || step.fill || step.select || step.visible || step.hidden;
   const node = document.querySelector(selector);
   const shown = node && node.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && node.getBoundingClientRect().width && node.getBoundingClientRect().height;
@@ -86,8 +128,50 @@ function element(step) {
   return {x,y};
 }
 
-async function interact(call, evaluate, step) {
+// Match controls across fresh instances of the same page. A selector in an
+// unrelated journey is insufficient: the control must actually be exercised.
+function inventory({prefix,step}) {
+  if (!location.href.startsWith(prefix)) throw Error('Navigation outside the local preview');
+  if (window.__herdrPopup) throw Error('Unexpected popup in preview');
+  const selector = step.click || step.fill || step.select;
+  const target = selector ? document.querySelector(selector)
+    : step.press && step.press !== 'Tab' ? document.activeElement : null;
+  const controls = [];
+  const roles = ['button','link','checkbox','radio','switch','tab','combobox','listbox',
+    'menuitem','menuitemcheckbox','menuitemradio','slider','spinbutton','textbox','searchbox'];
+  const query = ['button','a[href]','input:not([type=hidden])','select','textarea','summary',
+    '[contenteditable]:not([contenteditable=false])','[onclick]',...roles.map(r => `[role="${r}"]`)];
+  for (const el of document.querySelectorAll(query.join(','))) {
+    if (el.matches(':disabled') || el.closest('[inert],[aria-disabled=true]') ||
+        !el.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+    if (el.matches('a[href]') && (!el.href.startsWith(prefix) || (el.target && el.target !== '_self')))
+      throw Error('Link opens a popup or goes outside the local preview');
+    const path = [];
+    for (let p = el; p && !p.id; p = p.parentElement)
+      path.push(`${p.tagName}:${[...p.parentNode.children].indexOf(p)}`);
+    const key = el.id || `${el.closest('[id]')?.id || ''}/${path.reverse().join('/')}`;
+    const name = el.id || el.getAttribute('aria-label') || el.innerText?.slice(0,50) || el.tagName;
+    controls.push({key,name,used:!!target && (el.contains(target) || target.control === el)});
+  }
+  return {route:location.href.slice(prefix.length), controls};
+}
+
+const offered = new Map(), exercised = new Set();
+async function observe(evaluate, width, step = {}) {
+  const {route,controls} = await evaluate(inventory, {prefix:job.url,step});
+  // A link can land on another approved page. Its own journeys run with
+  // that milestone and the final check always includes the entire site.
+  if (job.deferred?.includes(route)) return;
+  for (const {key,name,used} of controls) {
+    const id = JSON.stringify([width,route,key]);
+    offered.set(id, `${name} on ${route} at ${width}px`);
+    if (used) exercised.add(id);
+  }
+}
+
+async function interact(call, evaluate, step, width) {
   if (step.press) {
+    await observe(evaluate, width, step);
     const key = step.press;
     const code = {Enter:13, Escape:27, Tab:9, Space:32, ArrowDown:40, ArrowUp:38}[key];
     if (!code) throw new Defect(`Unsupported key ${key}`);
@@ -97,7 +181,16 @@ async function interact(call, evaluate, step) {
     return;
   }
   const point = await until(() => evaluate(element, step), `Failed ${JSON.stringify(step)}`);
+  await observe(evaluate, width, step);
   if (step.fill) await call('Input.insertText', {text:step.value});
+  if (step.select) await evaluate(({select,value}) => {
+    const el = document.querySelector(select);
+    if (!(el instanceof HTMLSelectElement) ||
+        ![...el.options].some(o => !o.matches(':disabled') && o.value === value))
+      throw Error(`Unavailable option for ${select}`);
+    el.value = value;
+    for (const type of ['input','change']) el.dispatchEvent(new Event(type, {bubbles:true}));
+  }, step);
   if (step.click) {
     for (const type of ['mousePressed','mouseReleased'])
       await call('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
@@ -129,23 +222,20 @@ async function inspect(page, width) {
       job.url), `Cannot load ${page.path}`);
     await evaluate(() => { const style = document.createElement('style');
       style.textContent = '* {caret-color:transparent!important}'; document.head.append(style); });
-    if (flow) for (const step of flow.steps) await interact(call,evaluate,step);
+    if (flow) for (const step of flow.steps) await interact(call,evaluate,step,width);
     const height = await evaluate(settle);
+    await observe(evaluate, width);
     if (height > 16000) throw new Defect('Split pages taller than 16000px');
     if (!flow) {
       result.height = height;
       result.regions = await evaluate(p => {
-        const actions = p.flows.flatMap(f => f.steps.map(s => s.click || s.fill).filter(Boolean));
-        for (const el of document.querySelectorAll('button:enabled,a[href],input:enabled:not([type=hidden]),[role=button]'))
-          if (el.checkVisibility() && !actions.some(s => document.querySelector(s) === el))
-            throw Error(`Missing journey for ${el.id || el.textContent.slice(0,50) || el.tagName}`);
         return Object.keys(p.regions).map(selector => {
           const el = document.querySelector(selector);
           if (!el?.checkVisibility()) throw Error(`Missing region ${selector}`);
           const r = el.getBoundingClientRect();
           return [r.x + scrollX,r.y + scrollY,r.width,r.height].map(Math.round);
         });
-      }, {...page,flows});
+      }, page);
     }
     const {data} = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,
       clip:{x:0,y:0,width,height,scale:1}});
@@ -168,6 +258,8 @@ async function capture() {
       throw e;
     }
   }
+  for (const [key,label] of offered)
+    if (!exercised.has(key)) return {failure:`Missing journey for ${label}`};
   return {browser,pages};
 }
 try {

@@ -47,9 +47,13 @@ Example for a single-page project:
 Use unique page IDs and local HTML paths (query or hash routes allowed).
 Regions are CSS selectors with short labels. Include each page in at least one
 milestone. Record each action as a journey with an observable end; read-only
-pages can have empty flows. `click`, `fill` with `value`, `visible` with optional
-`text`, and `hidden` take CSS selectors. `press` takes Enter, Escape, Space, Tab,
-ArrowDown or ArrowUp. Each flow starts fresh. By default each runs at all widths.
+pages can have empty flows. `click`, `fill` with `value`, `select` with an option
+`value`, `visible` with optional `text`, and `hidden` take CSS selectors.
+`press` takes Enter, Escape, Space, Tab, ArrowDown or ArrowUp. Each flow starts
+fresh. By default each runs at all widths. Exercise enabled controls at each
+width where they appear, including controls revealed in menus and dialogs.
+Use stable, unique control IDs. Keep navigation in the same tab under the
+local preview path. Chrome rejects external destinations and popups.
 For a phone-only menu use `"widths": [375]` inside its flow and provide the
 equivalent desktop journey with `"widths": [768, 1440]`. Use region selectors
 that work across all three sizes. Use stable sample data, dates,

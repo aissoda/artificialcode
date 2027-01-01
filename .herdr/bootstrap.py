@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 import coordinator
 import orchestrator as team
@@ -104,9 +105,12 @@ def migrate(apply, rollback, tabs, settle):
             print("Preview only. Add --apply to update this idle checkout.")
             return
         if not saved:
-            with backup.open("x") as stream:
-                os.fchmod(stream.fileno(), 0o600)
+            # Publish a complete, private backup without replacing a prior one.
+            with tempfile.NamedTemporaryFile(mode="w", dir=backup.parent) as stream:
                 json.dump(dict(registry=state, tabs=layout), stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.link(stream.name, backup)
         for role, (tid, value) in changes.items():
             if value != before[role][1]:
                 settle(tid, value)

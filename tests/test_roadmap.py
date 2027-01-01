@@ -162,6 +162,28 @@ class Roadmap(unittest.TestCase):
         (team.ROOT / "output/demo/v001/frontend/index.html").write_text("changed")
         self.assertFalse(c.report(self.state, "release-check")["candidate"])
 
+    @unittest.skipUnless(shutil.which("node") and __import__("browser_check").chrome(), "Needs Chrome + Node")
+    def test_failed_pin_write_rolls_back_approved_frontend_before_grants(self):
+        from test_design import make_draft
+        make_draft(team.ROOT)
+        old = self.tests.parent / "done.html"
+        old.write_text("previous version")
+        self.cli("draft", "demo", "P01 Start; P02 Results")
+        self.cli("run")
+        digest = self.state["preview"]["digest"]
+        save = team.save
+        def fail_pin(state):
+            if state.get("designs"):
+                raise OSError("cannot save pin")
+            save(state)
+        with patch.object(team, "save", fail_pin), self.assertRaisesRegex(OSError, "cannot save pin"):
+            self.cli("approve", "demo", "python", "--design", digest)
+        self.assertFalse(self.permissions)
+        self.assertEqual(self.state["preview"]["digest"], digest)
+        self.assertEqual(old.read_text(), "previous version")
+        self.assertFalse((old.parent / "index.html").exists())
+        self.assertFalse((team.ROOT / "output/demo/v001").exists())
+
     def test_timeout_records_failure_and_kills_test_children(self):
         import time
         self.approve("Totals")
@@ -359,6 +381,37 @@ class Roadmap(unittest.TestCase):
         self.assertIn(("Debugger", True), self.transfers)
         self.assertFalse(self.debug_permissions or self.permissions)
         self.assertEqual(self.state["last_recovery"]["app"], "demo")
+
+    def test_interrupted_debugger_repair_still_needs_architect_after_reopening(self):
+        self.approve("Add totals", "Export CSV", "--recover")
+        self.replies["M2-V0"] = "BLOCKED M2-V0\nDEBUG: totals missing from CSV"
+        self.pause_after = "M2-X1"
+        self.cli("run")
+        self.assertTrue(self.debug_permissions)
+        self.cli("close")
+        self.cli("resume")
+        self.pause_after = None
+        self.jobs.clear()
+        self.replies.clear()
+        self.cli("verifyfirst", "demo", "python", "Add totals", "Export CSV")
+        self.cli("run")
+        self.assertEqual([r for r, _ in self.jobs], ["Architect", "Developer", "Architect"])
+        self.assertIn("Export CSV", self.jobs[-1][1])
+        self.cli("verifyfirst", "demo", "python", "Add totals")
+        self.cli("run")
+        self.assertEqual(self.jobs[-1][0], "Debugger")
+
+    def test_changed_reapproval_includes_the_interrupted_repair_in_review(self):
+        self.approve("Add totals", "--recover")
+        self.replies["M1-V0"] = "BLOCKED M1-V0\nDEBUG: totals lost"
+        self.replies["M1-V1"] = "BLOCKED M1-V1\nHUMAN: new authority"
+        with self.assertRaisesRegex(ValueError, "HUMAN"):
+            self.cli("run")
+        self.replies.clear()
+        self.cli("verifyfirst", "demo", "python", "Export CSV")
+        self.cli("run")
+        self.assertEqual(self.jobs[-1][0], "Architect")
+        self.assertIn("Add totals", self.jobs[-1][1])
 
     def test_third_failed_check_escalates_then_rechecks(self):
         self.approve("Add totals", "--recover")
@@ -1085,6 +1138,18 @@ class Roadmap(unittest.TestCase):
         self.assertEqual(c.report(self.state, "usage")["M1"]["Debugger"]["cache_read"], 200)
         self.assertTrue(c.report(self.state, "release-check")["candidate"])
         (self.tests.parent / "total.py").write_text("changed = True")
+        self.assertFalse(c.report(self.state, "release-check")["candidate"])
+
+    def test_earlier_milestone_evidence_is_required_for_release(self):
+        import coordinator as c
+        self.approve("Add totals", "Export CSV")
+        self.cli("run")
+        self.assertTrue(c.report(self.state, "release-check")["candidate"])
+        first = self.state["history"][-1]["passed"][0]
+        proof = team.ROOT / first["evidence"]
+        proof.write_text("{}")
+        self.assertFalse(c.report(self.state, "release-check")["candidate"])
+        proof.unlink()
         self.assertFalse(c.report(self.state, "release-check")["candidate"])
 
     def test_coordinator_relay_from_either_tab_uses_exact_turn(self):

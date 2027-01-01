@@ -83,6 +83,9 @@ This can create a missing project, publish the local reference under
 `output/my-app/v001/`, copy the reviewed frontend and grant edits inside
 `applications/my-app/app/`. Replaced files are backed up under
 `.workspace/backups/my-app/v001/`. Only approve replacements you intend.
+If a replacement or saving the approval fails, the controller rolls back
+the publication. After a crash or concurrent edit, inspect the app, backups
+and saved version before retrying. Preserve all unrelated edits.
 Reference PDFs are skeletal. The browser compares layout and exact PNGs at
 375, 768 and 1440 pixels with the same Chrome version. Use deterministic
 fixtures and fonts, plus separate app tests for real behavior. Check changed
@@ -118,8 +121,9 @@ Omit `--recover` to withhold exclusive Debugger recovery.
    limit is five repairs per milestone. Debugger may start up to five repairs
    within one hour per milestone, stopping early on repeated lack of progress.
 3. On green checks, Debugger reviews read-only on Astra high. Architect
-   reviews any milestone in which Debugger wrote code. Recheck after every
-   repair. `DECISION` directs in-scope conflicts to Architect with Debugger
+   reviews any milestone in which Debugger wrote code, including repairs
+   outstanding when a project reopens. Recheck after every repair.
+   `DECISION` directs in-scope conflicts to Architect with Debugger
    advice. A ruling alone never passes a milestone. Critical risk, missing
    authority, conflicting reports or exhausted limits stop the run.
 4. `EVIDENCE` requests one recheck and review for missing proof. Check the
@@ -129,7 +133,7 @@ Omit `--recover` to withhold exclusive Debugger recovery.
    output and any harness observations stay local. Keep secrets out of logs.
 5. Project snapshots include untracked files, with exclusions for `.git`,
    `node_modules`, `.venv`, `__pycache__` and Waktu build caches. Keep inputs
-   and tooling stable. Changed source, evidence or references invalidate
+   and tooling stable. Changed source, evidence from any milestone or references invalidate
    verification. `/status release` checks the latest completed candidate
    and lists human-only steps immediately before explicit sign-off.
 

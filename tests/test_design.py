@@ -3,8 +3,13 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".herdr"))
@@ -110,12 +115,125 @@ class WebDesign(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.d.directory(self.root, "../demo")
 
+    def test_asset_destination_checks_every_parent_before_publication(self):
+        site = self.draft / "frontend"
+        (site / "static/nested").mkdir(parents=True)
+        (site / "static/nested/site.css").write_text("body {}")
+        app = self.root / "applications/demo/app"
+        app.mkdir(parents=True)
+        (app / "static").write_text("user file")
+        with self.assertRaisesRegex(ValueError, "destination"):
+            self.d.destinations(self.root, "demo", site)
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_failed_promotion_restores_existing_and_new_files_and_allows_retry(self):
+        d = self.d
+        site = self.draft / "frontend"
+        (site / "assets").mkdir()
+        (site / "assets/style.css").write_text("button {}")
+        app = self.root / "applications/demo/app"
+        app.mkdir(parents=True)
+        (app / "done.html").write_text("original")
+        (app / "done.html").chmod(0o640)
+        receipt = d.preflight(self.root, "demo", "Start → Ready; Results")
+        replace = d.os.replace
+        def interrupted(src, dest):
+            if Path(dest) == app / "index.html":
+                raise OSError("interrupted final file")
+            replace(src, dest)
+        with patch.object(d.os, "replace", interrupted), self.assertRaisesRegex(OSError, "interrupted"):
+            d.promote(self.root, "demo", receipt)
+        self.assertEqual((app / "done.html").read_text(), "original")
+        self.assertEqual((app / "done.html").stat().st_mode & 0o777, 0o640)
+        self.assertEqual(list(app.iterdir()), [app / "done.html"])
+        self.assertFalse((self.root / "output/demo/v001").exists())
+        pin = d.promote(self.root, "demo", receipt)
+        self.assertEqual(pin["version"], "v001")
+        self.assertEqual((app / "assets/style.css").read_text(), "button {}")
+        self.assertEqual((self.root / ".workspace/backups/demo/v001/done.html").read_text(), "original")
+
     def test_fingerprints_work_on_python_without_file_digest(self):
         import hashlib
-        from unittest.mock import patch
         path = self.draft / "design.json"
         with patch.object(hashlib, "file_digest", None, create=True):
             self.assertEqual(self.d.digest(path), hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def run_journeys(self, markup, steps):
+        site = self.draft / "frontend"
+        (site / "index.html").write_text("<main>" + markup + "</main>")
+        data = self.d.read(self.draft)
+        page = data["pages"][0]
+        page.update(regions={"main": "Main"}, flows=[dict(name="Journey", steps=steps)])
+        self.d.validate(data)
+        with self.d.serving(site) as url:
+            return self.d.browser(self.root, url=url, pages=[page], widths=[375], target=str(self.root))
+
+    def test_preview_denies_proxy_tunnels_without_an_error_document(self):
+        with self.d.serving(self.draft / "frontend") as url:
+            client = HTTPConnection(urlsplit(url).netloc, timeout=2)
+            self.addCleanup(client.close)
+            client.request("CONNECT", "example.invalid:443")
+            response = client.getresponse()
+            self.assertEqual((response.status, response.read()), (403, b""))
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_uncovered_controls_at_initial_intermediate_and_final_states_fail(self):
+        steps = [{"click": "#show"}, {"visible": "#ready"}, {"click": "#hide"}, {"hidden": "#ready"}]
+        for name, control, position in (("food", "<select id=food></select>", "before"),
+                                         ("notes", "<textarea id=notes></textarea>", "before"),
+                                         ("save", "<button id=save>Save</button>", "during"),
+                                         ("share", "<button id=share>Share</button>", "after")):
+            with self.subTest(name=name), self.assertRaisesRegex(self.d.Defect, f"Missing journey for {name}"):
+                self.run_journeys(f"""
+                    {control if position == 'before' else ''}
+                    <button id=show onclick="ready.hidden=false">Show</button>
+                    <section hidden id=ready>
+                      {control if position == 'during' else ''}
+                      <button id=hide onclick="ready.hidden=true;end.hidden=false">Close</button>
+                    </section>
+                    <section hidden id=end>{control if position == 'after' else ''}</section>""", steps)
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_exercise_revealed_controls_and_select_value(self):
+        markup = """
+          <button id=show onclick="panel.hidden=false">Show</button>
+          <section id=panel hidden><textarea id=notes></textarea>
+          <select id=color onchange="save.disabled=false"><option>Red<option>Blue</select>
+          <button disabled id=save onclick="result.textContent=notes.value+color.value">Save</button>
+          <p id=result></p></section>"""
+        steps = [{"click": "#show"}, {"fill": "#notes", "value": "Choose "},
+                 {"select": "#color", "value": "Blue"}, {"click": "#save"},
+                 {"visible": "#result", "text": "Choose Blue"}]
+        self.assertEqual(len(self.run_journeys(markup, steps)["pages"][0]["states"]), 2)
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_navigation_and_popups_cannot_contact_even_another_loopback_server(self):
+        hits = []
+        class Other(BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<p>Ready</p>")
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Other) as http:
+            thread = threading.Thread(target=http.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{http.server_port}/leave"
+                for action in (f"window.open('{url}')", f"location.href='{url}'"):
+                    with self.subTest(action=action):
+                        hits.clear()
+                        with self.assertRaisesRegex(self.d.Defect, "outside|popup"):
+                            self.run_journeys(f"""<button onclick="{action}">Start</button><p>Ready</p>""",
+                                              [{"click": "button"}, {"visible": "p", "text": "Ready"}])
+                        self.assertEqual(hits, [])
+            finally:
+                http.shutdown()
+                thread.join()
 
     @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
     def test_mobile_navigation_and_desktop_link_reach_the_same_second_page(self):

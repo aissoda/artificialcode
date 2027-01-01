@@ -207,10 +207,15 @@ def require_current(state):
         reference(state)
     if state["verification"].get("snapshot") != snapshot(state):
         raise RoadmapBlocked("Project changed since verification; inspect and recheck")
-    proof = state["verification"].get("evidence")
-    if proof:
-        path = design.safe(ROOT / proof)
-        if not path.is_file() or design.digest(path) != state["verification"]["digest"]:
+    if state["runner"] == "draft":
+        return
+    # Earlier checks refer to earlier source snapshots. Keep their evidence
+    # intact even though later milestones legitimately change the project.
+    store = ROOT / ".workspace/evidence" / state["app"]
+    for check in [*state.get("roadmap", state).get("passed", []), state["verification"]]:
+        path = ROOT / (check.get("evidence") or "")
+        if (path.parent != store or path.resolve() != path or not path.is_file()
+                or design.digest(path) != check.get("digest")):
             raise RoadmapBlocked("Check evidence changed; inspect and recheck")
 
 
@@ -234,6 +239,12 @@ def design_brief(state):
             f"Keep the promoted UI; connect and test real behavior. {pages}")
 
 
+def outstanding_reviews(state):
+    if state["runner"] == "draft":
+        return []
+    return state.get("pending_reviews", {}).get(state["app"], [])
+
+
 def gate(state, role, *, review=False):
     if state.get("maintenance") or state.get("pending") or state["paused"] or running(state):
         raise ValueError("Need an idle, unpaused team with settled permissions")
@@ -242,6 +253,8 @@ def gate(state, role, *, review=False):
     if review:
         if role not in ("Architect", "Debugger") or state.get("verification", {}).get("exit") != 0:
             raise ValueError("Inspect only after the current check passes")
+        if role == "Debugger" and outstanding_reviews(state):
+            raise RoadmapBlocked("Outstanding recovery requires independent Architect review")
         require_current(state)
     elif role not in ("Developer", "Debugger") or role != state.get("writer", "Developer"):
         raise ValueError("Only the assigned writer may receive edits")
@@ -393,6 +406,14 @@ def transfer(state, target):
         raise RoadmapBlocked("Recovery unavailable; check scope")
     for role in (source, target):
         verify_writer(state, role, validate(state, role))
+    if target == "Debugger":
+        # Record the obligation before granting access. Closure, including
+        # after an interrupted handoff, must never make the writer a reviewer.
+        plan = state["roadmap"]
+        goal = plan["items"][plan["index"]]
+        goals = state.setdefault("pending_reviews", {}).setdefault(state["app"], [])
+        if goal not in goals:
+            goals.append(goal)
     state["pending"] = state["app"]
     save(state)
     sessions = state["sessions"]
@@ -589,13 +610,20 @@ def approve(state, args, active):
     if not draft and (not (path / "app").is_dir() or (path / "app").is_symlink()):
         raise ValueError("Missing app directory")
     if requested and not verify_first:
-        pin = design.promote(ROOT, args.app, receipt)
-        state.setdefault("designs", {})[args.app] = pin
-        state.pop("preview")
-    if pin:
-        state["design"] = pin
-    state["pending"] = args.app
-    save(state)
+        def publish(approved):
+            updated = dict(state, pending=args.app, design=approved,
+                           designs={**state.get("designs", {}), args.app: approved})
+            updated.pop("preview")
+            save(updated)
+            state.pop("preview")
+            state.update(updated)
+
+        design.promote(ROOT, args.app, receipt, publish=publish)
+    else:
+        if pin:
+            state["design"] = pin
+        state["pending"] = args.app
+        save(state)
     api("patch", "session/" + sid, {"permissions": grants(args.app, "Developer", draft=draft)})
     state.pop("pending")
     state.update(app=args.app, runner=args.runner)
@@ -1004,7 +1032,13 @@ def step(state, active):
         findings = f"Check exit {verified['exit']}: {verified['detail']}"
         issue = findings.splitlines()[0]
     else:
-        role = "Architect" if debugging else "Debugger"
+        outstanding = outstanding_reviews(state)
+        role = "Architect" if debugging or outstanding else "Debugger"
+        final = index + 1 == len(plan["items"])
+        if final and outstanding:
+            earlier = [goal for goal in outstanding if goal != criteria]
+            if earlier:
+                context += "\nAlso independently review prior Debugger repairs for: " + "; ".join(earlier)
         key = f"{milestone}-V{revision}"
         if key not in tasks:
             if state["sessions"][role] in active:
@@ -1042,8 +1076,14 @@ def step(state, active):
             print(f"{milestone} passed ({attempt + debugging} repairs): {verified['detail']}")
             print(role, tasks[key]["report"].split("\n", 1)[1][:350])
             plan.setdefault("passed", []).append(dict(milestone=milestone, checks=verified["detail"],
-                evidence=verified.get("evidence"), reviews={role: tasks[key]["report"][:350]}))
-            if index + 1 == len(plan["items"]):
+                evidence=verified.get("evidence"), digest=verified.get("digest"),
+                reviews={role: tasks[key]["report"][:350]}))
+            if role == "Architect" and outstanding:
+                if criteria in outstanding:
+                    outstanding.remove(criteria)
+                if final or not outstanding:
+                    del state["pending_reviews"][state["app"]]
+            if final:
                 outcome = "Mockup ready for human review" if draft else "Approved roadmap complete"
                 close(state, active, outcome)
                 print(outcome + "; writer access revoked")
