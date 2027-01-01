@@ -24,19 +24,18 @@ app tests can run arbitrary code with your account's access.
 Use a POSIX host with Python 3.9+, Git, OpenCode V2 and Herdr Desktop with
 `hc` and `herdr-app`. Web work needs Node with `node --test` and a current
 Chrome or Chromium. Sign in to your providers, review project settings and
-open Herdr Desktop. From the repository root:
+open Herdr Desktop. From a fresh clone, run:
 
 ```sh
-python3 -B scripts/verify.py
-python3 scripts/doctor.py
-python3 .herdr/bootstrap.py
-python3 .herdr/bootstrap.py --apply
+python3 scripts/init-herdr.py
 ```
 
-Review the setup preview before applying. For an existing six-role workspace
-use the [idle migration and rollback guide](.herdr/README.md#upgrading-from-six-roles)
-first. Verify, Git and Runtime are utility terminals. Session IDs, local
-evidence, backups and permissions stay on this machine.
+The initializer opens Herdr Desktop, creates the `Artificialcode` space,
+provisions the three V2 sessions and Verify, Git and Runtime tabs, then runs
+the doctor check. It refuses to touch an existing space. If Herdr already has
+an `Artificialcode` space at another path, rename it first. For an existing
+six-role workspace, use the [idle migration and rollback guide](.herdr/README.md#upgrading-from-six-roles).
+Session IDs, local evidence, backups and permissions stay on this machine.
 
 Each app lives in `applications/<project>/`. Preview scaffolding with
 `python3 scripts/new-app.py my-app`; add `--apply` for requested creation.

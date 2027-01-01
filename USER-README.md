@@ -1,6 +1,13 @@
 # Build an app with Herdr V2
 
-After [setup](README.md#first-setup), open **Artificialcode → Architect**.
+After cloning, initialize the workspace:
+
+```sh
+cd artificialcode
+python3 scripts/init-herdr.py
+```
+
+Then open **Artificialcode → Architect**.
 Use this tab for the whole project. You can also open **Debugger** directly
 for help with Herdr.
 
