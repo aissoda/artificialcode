@@ -26,8 +26,7 @@ class RoleSkills(unittest.TestCase):
 
     def test_role_specialties_and_boundaries(self):
         examples = {"Architect": "brainstorming", "Developer": "animate-expo",
-                    "Researcher": "ui-research", "QA": "break-ui",
-                    "Reviewer": "impeccable", "Debugger": "systematic-debugging"}
+                    "Debugger": "systematic-debugging"}
         self.assertEqual(ROLES["Architect"]["agent"], "lead")
         self.assertEqual(set(ROLES), set(examples))
         for role, example in examples.items():
@@ -37,39 +36,43 @@ class RoleSkills(unittest.TestCase):
                 self.assertIn("skill", (OC / "agents" / (agent + ".md")).read_text().lower())
         for agent in ("architect", "expert"):
             self.assertFalse(any(r["action"] == "skill" for r in AGENTS[agent]["permissions"]))
-        self.assertEqual({r["action"] for r in AGENTS["researcher"]["permissions"]
-                          if r["effect"] != "deny"}, {"skill", "webfetch", "websearch"})
-        self.assertNotIn("graphify", self.skills("Researcher"))
-        self.assertNotIn("stitch-upload-to-stitch", self.skills("QA"))
+        for old in ("qa", "reviewer", "researcher"):
+            self.assertNotIn(old, AGENTS)
+            self.assertFalse((OC / "agents" / (old + ".md")).exists())
+        self.assertIn("break-ui", self.skills("Developer"))
+        self.assertIn("impeccable", self.skills("Debugger"))
+        self.assertNotIn("stitch-upload-to-stitch", self.skills("Debugger"))
 
-    def test_catalog_precedes_first_use_and_diagnostic_actions(self):
-        for agent, start in (("lead", "On first use"), ("debugger", "Inspect `python3")):
-            with self.subTest(agent=agent):
-                prompt = (OC / "agents" / (agent + ".md")).read_text()
-                before, marker, _ = prompt.partition(start)
-                self.assertTrue(marker)
-                self.assertIn("For /hskills", before)
-                self.assertIn("without tools", before)
-                self.assertIn("first non-catalog", before)
+    def test_only_four_commands_and_no_shell_interpolation_or_agent_switch(self):
+        commands = {p.stem: p.read_text() for p in (OC / "commands").glob("*.md")}
+        self.assertEqual(set(commands), {"project", "status", "control", "fix"})
+        for value in commands.values():
+            self.assertIn("$ARGUMENTS", value)
+            self.assertNotIn("!`", value)
+            self.assertNotRegex(value, r"(?m)^(?:agent|model|subtask):")
+        for token in ("wireframe", "preview", "approval"):
+            self.assertIn(token, commands["project"].lower())
+        for token in ("pause", "resume", "close"):
+            self.assertIn(token, commands["control"])
+        self.assertIn("Debugger", commands["fix"])
+        self.assertIn("read-only", commands["fix"])
+        self.assertIn("skills", commands["status"])
 
-    def test_lookup_matches_role_permissions(self):
-        path = OC / "commands/hskills.md"
-        self.assertTrue(path.exists(), "Missing /hskills")
-        command = path.read_text()
-        self.assertIn("$ARGUMENTS", command)
-        self.assertNotIn("!`", command)
-        self.assertNotIn("@", command)
-        listed = {}
-        explicit = set()
-        for role, line in re.findall(r"^([A-Za-z]+): (.+)$", command, re.M):
-            if role in ROLES:
-                self.assertNotIn(role, listed)
-                listed[role] = {s.rstrip("*") for s in line.split()}
-                explicit.update(s[:-1] for s in line.split() if s.endswith("*"))
-        self.assertEqual(set(listed), set(ROLES))
+    def test_approval_is_separate_from_preview_and_workers_have_no_direct_grants(self):
         for role in ROLES:
-            self.assertEqual(listed[role], self.skills(role), role)
-        self.assertEqual(explicit, {"ask-emil", "learn-taste", "pick-ui-library", "prototype"})
-        self.assertEqual(len(set.union(*listed.values())), 75)
-        self.assertIn("browser", listed["QA"])
-        self.assertIn("runtime", command.lower())
+            rules = AGENTS[ROLES[role]["agent"]]["permissions"]
+            allowed = {r["resource"]: r["effect"] for r in rules if r["action"] == "shell"}
+            self.assertFalse(any(r["action"] in ("edit", "subagent") and r["effect"] == "allow"
+                                 for r in rules))
+            for action in ("approve *", "draft *", "verifyfirst *", "preview"):
+                expected = ("allow" if action == "preview" else "ask") if role == "Architect" else None
+                self.assertEqual(allowed.get("python3 .herdr/orchestrator.py " + action), expected)
+            if role == "Developer":
+                self.assertFalse(allowed)
+        doc = (ROOT / ".herdr/web.md").read_text()
+        import sys
+        sys.path.insert(0, str(ROOT / ".herdr"))
+        self.addCleanup(sys.path.pop, 0)
+        import design
+        example = json.loads(re.search(r"```json\n(.+?)\n```", doc, re.S)[1])
+        self.assertTrue(design.validate(example))

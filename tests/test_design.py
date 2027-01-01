@@ -109,3 +109,33 @@ class WebDesign(unittest.TestCase):
             self.d.fingerprint(self.draft)
         with self.assertRaises(ValueError):
             self.d.directory(self.root, "../demo")
+
+    def test_fingerprints_work_on_python_without_file_digest(self):
+        import hashlib
+        from unittest.mock import patch
+        path = self.draft / "design.json"
+        with patch.object(hashlib, "file_digest", None, create=True):
+            self.assertEqual(self.d.digest(path), hashlib.sha256(path.read_bytes()).hexdigest())
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_mobile_navigation_and_desktop_link_reach_the_same_second_page(self):
+        (self.draft / "frontend/index.html").write_text("""
+          <style>@media(min-width:700px){button{display:none}}
+          @media(max-width:699px){a:not(.open){display:none}}</style>
+          <main><button onclick="document.querySelector('a').className='open'">Menu</button>
+          <a href="done.html">Results</a></main>""")
+        manifest = self.draft / "design.json"
+        data = json.loads(manifest.read_text())
+        destination = [{"click": "a"}, {"visible": "h1", "text": "Results"}]
+        data["pages"][0].update(regions={"main": "Navigation"}, flows=[
+            dict(name="Phone menu", widths=[375], steps=[{"click": "button"}] + destination),
+            dict(name="Wide navigation", widths=[768, 1440], steps=destination)])
+        manifest.write_text(json.dumps(data))
+        receipt = self.d.preflight(self.root, "demo", "Open results")
+        preview = self.d.preview(self.root, "demo", receipt)
+        proof = json.loads((preview / "design-manifest.json").read_text())["proof"]
+        self.assertEqual([[s["name"] for s in p["states"]] for p in proof["pages"] if p["id"] == "P01"],
+                         [["initial", "Phone menu"], ["initial", "Wide navigation"], ["initial", "Wide navigation"]])
+        data["pages"][0]["flows"][0]["widths"] = [500]
+        with self.assertRaisesRegex(self.d.Defect, "widths"):
+            self.d.validate(data)

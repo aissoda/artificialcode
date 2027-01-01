@@ -1,58 +1,44 @@
 # Artificialcode
 
-New here? Read the [user guide](USER-README.md) for the full walkthrough from
-setup through a reviewed, release-ready app.
-Type `/hcommands` in Architect for [commands by role](commands.md).
-Use `/verifyfirst` when resuming existing work after closure.
+Open **Herdr → Artificialcode → Architect**. Start with `/project` and describe
+what a user should be able to do. See the [walkthrough](USER-README.md) and
+[four commands](commands.md).
 
-Open Herdr Desktop and select **Artificialcode → Architect**. Describe the
-app there. Approve the design and allow the scoped `approve` command once.
-A local background coordinator runs approved milestones in order. Failed checks go back to
-Developer; passing checks go to QA and Reviewer. Researcher handles public
-questions. For stalls, open **Debugger** and use `/debug-status` or `/debug-herdr`.
-Approve `--recover` for automated escalation and `--browser tests/recovery.html`
-for a trusted Chrome harness. Verify, Git and Runtime are utility shells.
-`/project`, `/status`, `/pause`,
-`/resume`, `/delegate`, `/review` and `/handoff` are available in Architect.
+Herdr V2 uses three persistent OpenCode sessions:
 
-### Find a skill
+| Role | Responsibility |
+| --- | --- |
+| Architect | Plan the work with you, present the design and settle scope questions. |
+| Developer | Build the interactive preview, implement approved behavior and write tests. |
+| Debugger | Independently review changes, diagnose failures and handle authorized recovery. |
 
-Type `/hskills` in Architect for the [role catalog](.opencode/commands/hskills.md),
-or `/hskills Developer` to filter it. Other filters are Architect, Researcher,
-Reviewer, QA and Debugger. Use the task brief to request a specific skill:
-“Use `gestures` for the approved swipe interaction.” A trailing `*` means
-explicit request only. Verify, Git and Runtime are shells.
+For web work, review the terminal wireframes and click through the local
+mockup. The approved frontend becomes the starting code. Each approved
+version gets simple page diagrams, instructions and comparison images under
+`output/<project>/v001/`, `v002/`, etc. A local coordinator runs tests and
+checks the design while development proceeds. Only approve trusted work:
+app tests can run arbitrary code with your account's access.
 
-Roles load relevant guidance on demand. The catalog maps 75 IDs from this
-machine. Other installations need their own skills and plugins. New IDs
-require an explicit role assignment. Skill access preserves existing
-restrictions on files, commands, delegation, network and external services.
-The local runtime blocks the built-in `browser` skill; QA uses evidence
-from the approved harness. No skill authorizes a new test run or upload.
-
-## Set up a clone
+## First setup
 
 Use a POSIX host with Python 3.9+, Git, OpenCode V2 and Herdr Desktop with
-both CLIs. Tested on macOS with OpenCode 2.6.7, hc 0.1.23 and herdr-app
-0.1.21. Sign into your own providers, verify model access, review the local
-configuration and open Herdr Desktop. From the checkout root run:
+`hc` and `herdr-app`. Web work needs Node with `node --test` and a current
+Chrome or Chromium. Sign in to your providers, review project settings and
+open Herdr Desktop. From the repository root:
 
 ```sh
-python3 scripts/verify.py
+python3 -B scripts/verify.py
 python3 scripts/doctor.py
 python3 .herdr/bootstrap.py
 python3 .herdr/bootstrap.py --apply
 ```
 
-Setup resolves this clone's path and creates six local OpenCode sessions
-using [the team settings](.herdr/workspace.json). Reapplying preserves model
-changes. The [reviewed session history](docs/history.md) travels with Git.
-Raw chats, login credentials and outstanding approvals stay on each machine.
-Local provider access, global settings, plugins and toolchains can differ.
+Review the setup preview before applying. For an existing six-role workspace
+use the [idle migration and rollback guide](.herdr/README.md#upgrading-from-six-roles)
+first. Verify, Git and Runtime are utility terminals. Session IDs, local
+evidence, backups and permissions stay on this machine.
 
-Preview an app with `python3 scripts/new-app.py my-app`. Repeat with
-`--apply` to create `applications/my-app/`. This creates a project layout;
-choose the framework and register checks separately.
-
-See [Desktop recovery](.herdr/README.md), [engineering](docs/engineering.md)
-and [model routing and privacy](docs/model-routing.md).
+Each app lives in `applications/<project>/`. Preview scaffolding with
+`python3 scripts/new-app.py my-app`; add `--apply` for requested creation.
+See [web planning](.herdr/web.md), [operations](.herdr/README.md),
+[engineering](docs/engineering.md) and [models and privacy](docs/model-routing.md).

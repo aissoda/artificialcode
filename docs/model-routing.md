@@ -1,32 +1,29 @@
-# Model routing
+# Model routing and privacy
 
-Herdr sets initial models in `.herdr/workspace.json`: Architect and Reviewer
-use GPT-6.2 Sol high, Developer and QA use GPT-6 Luna medium, Researcher uses
-DeepSeek Flash Free low. Debugger uses GPT-6.3 Astra Fast high on direct
-requests or approved recovery. Change a session's model manually as needed. The
-controller preserves the selection and requires a free OpenCode model for
-Researcher. Use at most two independent workers and briefs under 250 tokens.
-Standalone Build defaults to Luna. The following are general commands;
-in Architect discuss design, creation and verification directly.
+[Workspace settings](../.herdr/workspace.json) select the initial model and
+reasoning level for each registered session.
 
-| Command | Destination | Input |
-|---|---|---|
-| `/research` | DeepSeek V4.1 Flash Free | Public question |
-| `/handoff` | Current session | Decisions, checks and blockers |
-| `/architecture` | GPT-6.2 Sol | Design choice and constraints |
-| `/review` | GPT-6.2 Sol | Named files or pasted diff |
-| `/expert` | GPT-6.3 Astra | Explicitly approved escalation |
-| `/new-app` | Current session | Lowercase slug, optional `--apply` |
-| `/verify` | Current session | Empty, `waktu` or `waktu --release` |
+| Tab | OpenCode profile | Default | When used |
+| --- | --- | --- | --- |
+| Architect | `lead` | `openai/gpt-6.2-sol#high` | Planning, user decisions, review after Debugger edits |
+| Developer | `developer` | `openai/gpt-6-luna#medium` | Mockup, implementation, QA and ordinary repairs |
+| Debugger | `debugger` | `openai/gpt-6.3-astra#high` | Independent review, diagnosis and approved recovery |
 
-Use the equivalent Python commands directly to avoid model usage. No automatic
-paid fallback is configured. Stop on quota or authentication errors. Check
-`opencode models` for availability; a listing does not verify inference.
+Bootstrap preserves existing model choices. Automated Debugger review requires
+the configured Astra high model. `python3 scripts/doctor.py` checks local
+availability and can align the idle Debugger when the scope is closed.
+It makes no inference request. Availability does not establish remaining quota.
+Outside Herdr, Build defaults to Luna. `architect` and `expert` are separate
+read-only consultants; expert requires explicit approval.
 
-Research has public web access only. Avoid private input even in prompts:
-providers may receive project instructions and metadata. Never send credentials,
-signing keys or sensitive logs. For private handoffs use approved local notes.
-Sol and Astra can inspect repository files; supply the relevant scope explicitly.
-Permissions prompt for Build edits and most shell commands. Check paths before
-approval. Search, plugins and approved shell commands can expose other files;
-these profiles do not isolate applications at the OS level. Avoid `--auto`.
+The coordinator runs locally. It sends the relevant criterion and brief
+results to an agent. Full evidence stays in `.workspace/evidence/` for
+selective inspection. `/status usage` reports recorded worker usage by role
+and milestone. Direct chats, mailbox turns and missing measurements are excluded.
+
+Project permissions are in [OpenCode settings](../.opencode/opencode.jsonc).
+Skills load on demand and cannot extend permissions. Agents and plugins may
+receive source, instructions and metadata. Never include secrets or sensitive
+logs. Get explicit approval before sending private material to an external
+provider or changing providers. Avoid persistent grants and `--auto`.
+Host tests can access the machine as your user. Review trusted code first.

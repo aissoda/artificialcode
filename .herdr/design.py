@@ -54,8 +54,11 @@ def files(folder):
 
 
 def digest(path):
+    result = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(65536), b""):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def fingerprint(folder):
@@ -77,7 +80,7 @@ def validate(data):
                 ("id", "title", "path", "instructions"))
                 or not re.fullmatch(r"P[0-9]{2,4}", page["id"]) or page["id"] in ids
                 or not re.fullmatch(r"(?:[\w-]+/)*[\w.-]+\.html(?:[?#][\w./=?&#-]+)?", page["path"])
-                or not page["regions"] or not isinstance(page["regions"], dict)
+                or not page.get("regions") or not isinstance(page["regions"], dict)
                 or not all(text(k) and text(v) for k, v in page["regions"].items())
                 or not isinstance(page.get("flows"), list)):
             raise Defect("Each page needs a unique Pnn id, local HTML path, title, regions, instructions and flows")
@@ -86,6 +89,9 @@ def validate(data):
             if not (isinstance(flow, dict) and text(flow.get("name"))
                     and isinstance(flow.get("steps"), list) and len(flow["steps"]) >= 2):
                 raise Defect("Each flow needs a name and steps")
+            widths = flow.get("widths", WIDTHS)
+            if not isinstance(widths, list) or not widths or any(w not in WIDTHS for w in widths):
+                raise Defect("Journey widths must be a nonempty subset of 375, 768 and 1440")
             for step in flow["steps"]:
                 if (not isinstance(step, dict) or len(set(step) & {"click", "fill", "press", "visible", "hidden"}) != 1
                         or not all(text(v) for v in step.values()) or ("fill" in step and "value" not in step)

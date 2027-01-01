@@ -1009,14 +1009,24 @@ class Roadmap(unittest.TestCase):
             self.approve("  ")
         self.assertFalse(self.permissions)
 
+    def test_architect_can_find_approved_digest_after_closure_without_reading_registry(self):
+        pin = {"version": "v003", "digest": "a" * 64}
+        team.save(dict(self.state, designs={"demo": pin}))
+        status = json.loads(self.cli("status"))
+        self.assertEqual(status.get("designs"), {"demo": pin})
+        self.assertNotIn("sessions", status)
+        self.assertNotIn("history", status)
+
     def test_coordinator_commands_match_guide_and_permissions(self):
         guide = (ROOT / "commands.md").read_text()
         commands = ROOT / ".opencode/commands"
         for command in commands.glob("*.md"):
             self.assertIn("/" + command.stem, guide)
-        for name in ("verifyfirst", "hcommands", "incidents", "messages", "usage", "release-check"):
-            self.assertTrue((commands / (name + ".md")).exists())
-        self.assertIn("commands.md", (commands / "hcommands.md").read_text())
+        status = (commands / "status.md").read_text()
+        for name in ("incidents", "messages", "usage", "release-check", "commands.md"):
+            self.assertIn(name, status)
+        for topic in ("issues", "messages", "usage", "release", "skills", "help"):
+            self.assertIn("/status " + topic, guide)
         config = json.loads((ROOT / ".opencode/opencode.jsonc").read_text())
         for role in ("lead", "debugger"):
             rules = config["agents"][role]["permissions"]

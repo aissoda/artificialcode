@@ -80,7 +80,8 @@ class Workspace(unittest.TestCase):
         self.assertTrue(config.exists())
         data = json.loads(config.read_text())
         self.assertEqual(data["model"], "openai/gpt-6-luna")
-        for role in ("researcher", "reviewer", "architect", "expert"):
+        self.assertEqual(set(data["agents"]), {"lead", "developer", "debugger", "architect", "expert"})
+        for role in ("architect", "expert", "developer"):
             rules = data["agents"][role]["permissions"]
             self.assertEqual(rules[0], dict(action="*", resource="*", effect="deny"))
             self.assertFalse(any(r["action"] in ("shell", "edit", "subagent")

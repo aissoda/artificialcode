@@ -58,8 +58,8 @@ class Recovery(unittest.TestCase):
                 if rule["action"] == "shell":
                     self.assertNotIn("*", rule["resource"])
                     self.assertNotIn("approve", rule["resource"])
-        for cmd in ("debug", "debug-herdr", "debug-project", "debug-status", "recover"):
-            self.assertTrue((ROOT / ".opencode/commands" / (cmd + ".md")).exists())
+        for cmd in ("debug", "debug-herdr", "debug-project", "debug-status", "recover", "fix-herdr"):
+            self.assertFalse((ROOT / ".opencode/commands" / (cmd + ".md")).exists())
 
     def test_direct_herdr_repairs_use_project_scoped_approval(self):
         import fnmatch
@@ -73,7 +73,8 @@ class Recovery(unittest.TestCase):
         for path in (".herdr/orchestrator.py", ".herdr/rescue.py", ".herdr/coordinator.py",
                      ".herdr/workspace.json", ".herdr/README.md", ".opencode/opencode.jsonc",
                      ".opencode/agents/lead.md", ".opencode/agents/debugger.md",
-                     ".opencode/commands/fix-herdr.md", "tests/test_roadmap.py", "commands.md"):
+                     ".opencode/commands/fix.md", ".herdr/web.md", ".herdr/capture.mjs",
+                     "tests/test_roadmap.py", "commands.md"):
             self.assertEqual(effect("edit", path), "ask", path)
         for path in (".workspace/sessions/team.json", "applications/demo/app/main.py",
                      ".git/config", ".herdr/.env.py", ".opencode/plugins/local.ts",
@@ -82,7 +83,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(effect("shell", "python3 -B -m unittest discover -s tests"), "ask")
         for cmd in ("python3 .herdr/orchestrator.py approve demo node", "git push", "sh"):
             self.assertEqual(effect("shell", cmd), "deny", cmd)
-        self.assertTrue((ROOT / ".opencode/commands/fix-herdr.md").is_file())
+        self.assertTrue((ROOT / ".opencode/commands/fix.md").is_file())
 
     def test_browser_paths(self):
         import browser_check as browser

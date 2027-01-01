@@ -89,6 +89,20 @@ class Doctor(unittest.TestCase):
         self.assertFalse(team.STATE.exists())
         self.assertFalse(self.writes)
 
+    def test_legacy_registry_reports_migration_before_model_changes(self):
+        state = json.loads(team.STATE.read_text())
+        state["sessions"].update(QA="ses_QA", Researcher="ses_Researcher", Reviewer="ses_Reviewer")
+        team.save(state)
+        with self.assertRaisesRegex(SystemExit, "bootstrap.py --migrate"):
+            self.doctor()
+        self.assertFalse(self.writes)
+
+    def test_missing_browser_is_reported_separately_from_team_setup(self):
+        with patch("browser_check.chrome", return_value=None):
+            self.doctor()
+        self.assertIn("Web previews unavailable", sys.stdout.getvalue())
+        self.assertIn("Chrome", sys.stdout.getvalue())
+
     def test_no_max_fallback_when_high_is_unavailable(self):
         for model in self.catalog:
             if model["id"] == self.high["id"]:

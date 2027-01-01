@@ -194,11 +194,7 @@ def snapshot(state, *, implementation_only=False):
                 info = path.stat()
                 content = (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
             else:
-                file_hash = hashlib.sha256()
-                with path.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(65536), b""):
-                        file_hash.update(chunk)
-                content = file_hash.hexdigest()
+                content = design.digest(path)
             entry = (str(path.relative_to(root)), path.lstat().st_mode, content)
             digest.update(json.dumps(entry).encode())
 
@@ -325,7 +321,7 @@ def refresh(state, active):
             task.update(status="blocked", stopped=False, report="Unexpected or missing reply agent")
             continue
         text = "\n".join(c["text"] for c in last["content"] if c["type"] == "text").strip()
-        # All consumers, including /recover, must see risk before any grant
+        # All consumers, including rescue.py, must see risk before any grant
         # restoration. Inspect the entire turn before clipping the report.
         if "roadmap" in state and last["warning"]:
             report = last["warning"]
@@ -479,7 +475,7 @@ def timeout_diagnosis(state, key, active):
     state["tasks"][diagnostic] = dict(role="Debugger", message=mid, status="running",
                                       started=time.time())
     save(state)
-    text = (f"Task {diagnostic}. Extended wait on {key}. Perform read-only /debug-herdr "
+    text = (f"Task {diagnostic}. Extended wait on {key}. Perform read-only Herdr "
             f"diagnosis. No edits or state changes. Only if safe to continue: DONE {diagnostic} "
             f"then PASS: cause and safe next action. Otherwise BLOCKED {diagnostic} then STOP: "
             "risk or uncertainty. <90 words.")
@@ -517,7 +513,7 @@ def wait():
                 if api("get", f"session/{sid}/permission"):
                     raise ValueError(f"{key} needs permission; inspect the worker tab")
                 if attempt == 2:
-                    state["incident"] = f"{key} still active after three waits; use /debug-herdr"
+                    state["incident"] = f"{key} still active after three waits; use /fix in Debugger"
                     save(state)
                     timeout_diagnosis(state, key, active)
                     raise ValueError(state["incident"])
@@ -525,7 +521,7 @@ def wait():
 
 def approve(state, args, active):
     if any(m["status"] in ("collecting", "queued", "sent", "unconfirmed") for m in state.get("mail", [])):
-        raise ValueError("Finish the advisory exchange before approval; see /messages")
+        raise ValueError("Finish the advisory exchange before approval; see /status messages")
     path = scope(args.app)
     milestones = getattr(args, "milestones", [])
     verify_first = getattr(args, "verify_first", False)
@@ -1197,6 +1193,8 @@ def main():
             state["paused"] = args.action == "pause"
         save(state)
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks", "mail", "history", "watch", "designs")}
+        if args.action == "status" and not state.get("app") and state.get("designs"):
+            summary["designs"] = state["designs"]
         if "last_recovery" in summary:
             summary["last_recovery"] = {k: summary["last_recovery"][k] for k in ("app", "task")}
         if "verification" in summary:

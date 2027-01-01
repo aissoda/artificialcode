@@ -1,12 +1,14 @@
 """Check local tools and agents, and align the idle Debugger without inference."""
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / ".herdr"))
+import browser_check
 import orchestrator as team
 from orchestrator import ROLES, api, binary
 
@@ -18,6 +20,8 @@ def align_debugger():
         return "not registered yet; bootstrap will use " + DEBUGGER_MODEL
     with team.locked() as state:
         sessions = state["sessions"]
+        if set(sessions) - set(ROLES):
+            raise ValueError("Legacy registry. Preview python3 .herdr/bootstrap.py --migrate first")
         if "Debugger" not in sessions:
             return "not registered yet; bootstrap will use " + DEBUGGER_MODEL
         sid = sessions["Debugger"]
@@ -41,6 +45,11 @@ if ROLES["Debugger"]["model"] != DEBUGGER_MODEL:
 
 for name in ("git", "hc", "herdr-app", "opencode"):
     print(name, binary(name))
+node, chrome = shutil.which("node"), browser_check.chrome()
+if node and chrome:
+    print("Web preview tools:", node, chrome)
+else:
+    print("Web previews unavailable: Node and Chrome or Chromium required")
 agents = json.loads(subprocess.check_output([binary("opencode"), "debug", "agents"], cwd=root))
 loaded = {a["id"]: a for a in agents}
 for file in sorted((root / ".opencode/agents").glob("*.md")):

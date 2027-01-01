@@ -120,7 +120,8 @@ async function settle() {
 
 async function inspect(page, width) {
   const result = {id:page.id, width, states:[]};
-  for (const [n,flow] of [null,...page.flows].entries()) {
+  const flows = page.flows.filter(f => !f.widths || f.widths.includes(width));
+  for (const [n,flow] of [null,...flows].entries()) {
     const {call,evaluate,close} = await tab();
     await call('Emulation.setDeviceMetricsOverride', {width,height:900,deviceScaleFactor:1,mobile:false});
     await call('Page.navigate', {url:job.url + page.path});
@@ -144,7 +145,7 @@ async function inspect(page, width) {
           const r = el.getBoundingClientRect();
           return [r.x + scrollX,r.y + scrollY,r.width,r.height].map(Math.round);
         });
-      }, page);
+      }, {...page,flows});
     }
     const {data} = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,
       clip:{x:0,y:0,width,height,scale:1}});

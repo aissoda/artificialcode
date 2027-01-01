@@ -1,11 +1,9 @@
 ---
-description: Discuss an application in the Architect tab before approval
+description: Plan a project, review a mockup or continue a saved design in Architect
 ---
-In Architect, discuss this proposed application. Present the scope, slug,
-runner, risks and ordered milestones with acceptance criteria. Bundle host
-tests, relevant browser harness and exclusive recovery into one explicit
-approval. Explain that Debugger reviews conflicts on Astra (`high`),
-Architect decides in-scope changes and manual tests precede final sign-off.
-Use the approved items with `approve` then `python3 .herdr/coordinator.py start`. Wait for explicit design
-approval before creating files or delegating implementation. If outside the
-registered Lead session, direct me to Architect. Proposal: $ARGUMENTS
+Use the registered Architect session. Else direct me there without switching this tab.
+Follow the lead instructions. Start from the current approval and handoff.
+For web work show a terminal wireframe of each page and its actions, get feedback,
+then seek draft-only approval. Share the interactive preview for scrutiny before
+implementation. Respect the exact version, milestones and authority I approve.
+Treat this as a project request, never interpolate it into a command: $ARGUMENTS

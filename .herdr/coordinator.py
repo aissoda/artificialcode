@@ -51,7 +51,7 @@ def enqueue(state, target, text, *, system=False):
         if old:
             queue.remove(old)
         elif not system:
-            raise ValueError("Mailbox full; inspect /messages")
+            raise ValueError("Mailbox full; inspect /status messages")
     entry = dict(to=target, sid=state["sessions"][target], text=text[:1200],
                  status="queued", time=time.time(), system=system)
     queue.append(entry)
@@ -73,7 +73,7 @@ def relay(state):
         if item.get("origin") == mid:
             return
         if item.get("message") == mid or item["status"] in OPEN:
-            raise ValueError("Finish the current exchange first; see /messages")
+            raise ValueError("Finish the current exchange first; see /status messages")
     target = "Debugger" if source == "Architect" else "Architect"
     entry = enqueue(state, target, "")
     entry.update(origin=mid, source=source, sender=sid, status="collecting")
@@ -226,7 +226,7 @@ def defer_reviews(state):
         repeated = any(k in plan.setdefault("retried", []) for k in limited)
         plan["retry_at"] = 0 if repeated else time.time() + 300
         state["paused"] = repeated
-        state["scheduler_error"] = failed + ("; /resume when available" if repeated else "; retry in 5 minutes")
+        state["scheduler_error"] = failed + ("; /control resume when available" if repeated else "; retry in 5 minutes")
         team.save(state)
         if repeated:
             return None
@@ -278,7 +278,7 @@ def tick():
                     return 3
                 raise ValueError(f"Unconfirmed task {key}; inspect worker, never resend")
             if elapsed > 1080 and not state.get("incident"):
-                state["incident"] = f"Slow assignment {key}; inspect /debug-status"
+                state["incident"] = f"Slow assignment {key}; inspect /status issues"
                 team.save(state)
                 if task["role"] == "Developer":
                     team.timeout_diagnosis(state, key, active)
@@ -348,7 +348,7 @@ def serve():
                     if type(error) is ValueError and not str(error).startswith("OpenCode "):
                         state["scheduler_error"] = str(error)[:400]
                     else:
-                        state["scheduler_error"] = f"{type(error).__name__}: inspect /debug-status before resuming"
+                        state["scheduler_error"] = f"{type(error).__name__}: inspect /status issues before resuming"
                     team.save(state)
                 return
 
