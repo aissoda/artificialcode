@@ -1,4 +1,4 @@
-# Build an app with Herdr V2
+# Build an app with Herdr V3
 
 After cloning, initialize the workspace:
 
@@ -18,45 +18,40 @@ for help with Herdr.
 complete tasks on my phone, and see overdue items first on desktop.
 ```
 
-Architect turns the idea into a list of pages, user journeys and testable
-milestones. For the web, review a terminal sketch of every page. Confirm what
-each button does, where it leads, the phone layout and how errors are handled.
-For example, a failed save should keep your work and offer a retry.
+Architect asks about decisions that affect the product. For example, should
+teammates be able to see unassigned work? It records the answers in a
+blueprint with requirements, architecture, user journeys, design details,
+dependencies and named acceptance tests.
 
 ## 2. Try the design
 
-Approve the **draft only** when the sketches are right. Developer builds a
-clickable version with sample data in a private draft directory. Local Chrome
-tests its controls at phone, tablet and desktop widths, then Debugger reviews it.
-Architect presents local links that last 30 minutes. Ask for fresh links if
-needed. This stage leaves the application untouched.
+Authorize **planning only**. Debugger reviews the proposal. For web projects,
+Developer builds representative screens with sample data in an isolated
+directory. Local Chrome checks them at phone, tablet and desktop widths.
+Automatic repairs stay in that directory. The application stays untouched.
 
-Click through the important tasks and give feedback. For example:
-“Keep the Add button visible on phones. Return to the filtered list after saving.”
-Each revision gets a fresh review. Check the exact preview, all milestones
-and the list of files that would be replaced before approving development.
+Architect presents review findings and local links that last 30 minutes.
+Assess the initial screens and give feedback, for example, “Keep the Add
+button visible on phones.” Full interactions are tested during development.
+Each revised proposal goes through review again.
 
 ## 3. Approve development once
 
-Review the app name, preview identifier, edits, test runner, browser checks,
-repair limits and whether to allow exclusive Debugger recovery. Use **Allow
-once** for the matching command. Approve only trusted apps: tests execute on
-your machine with your account's access. They can run code written during
-the project. Choose the optional recovery permission if you want Debugger
-to take over persistent failures automatically.
+Review the project, digest, tasks, replacements, runner, browser checks,
+automatic recovery and the limits on turns, tokens and time. Use **Allow
+once** for the matching command. Approve only trusted work: tests can run
+code written during development with your account's access.
 
-The exact preview files go into `applications/<project>/app/`. The controller
-creates a reference in `output/<project>/v001/`:
-
-- `Design-Rules.pdf` holds shared styling and motion instructions.
-- `P01-….pdf`, `P02-….pdf`, etc. show numbered regions and interaction notes.
-- `design-manifest.json`, the frontend and screenshots preserve the details
-  used for automated comparisons.
+The approved plan lives in `applications/<project>/plan/v001/` (then `v002/`,
+etc.). The exact preview files go into `applications/<project>/app/` and
+comparison images stay under `output/<project>/`.
 
 Developer connects real functionality, adds tests and handles routine repairs.
 The local coordinator runs those tests, compares the approved pages and sends
-the results for independent review. If Debugger repairs the code, Architect
-reviews it. The last milestone checks every page. The preview uses sample
+the results for independent review. After two failed Developer repairs,
+Debugger gets exclusive write access to the same scope automatically.
+Architect reviews those changes. The last milestone checks every page and
+every named acceptance test. The preview uses sample
 data; app tests and review must also demonstrate real behavior.
 
 For non-web work, agree directly on the milestones and native runner. Waktu
@@ -65,22 +60,23 @@ new permissions or a critical risk can require your input.
 
 ## 4. Check progress or recover
 
-Use `/status` or `/status issues`. Routine work continues without prompting you.
-`/control pause` prevents new assignments while current work can finish.
+Use `/pstatus` or `/pstatus issues`. Routine work continues without prompting you.
+`/control pause` revokes V3 writer access. A running test may finish.
 `/control resume` continues an open approval. `/control close` revokes writer
 access when idle. Confirm revocation before leaving interrupted work.
 
-For a stall, use `/fix` with the symptom. In Debugger, explicitly request
-recovery of an idle, authorized run or a repair to Herdr itself. For a closed
-project, use `/project Continue <name> and verify existing work first`. Review
-the renewed scope. Existing files and the approved reference are reused.
+If work goes quiet, the supervisor checks for activity. After five minutes of
+unexplained idle time, Debugger checks Developer and advises Architect.
+Quota limits trigger a wait and retry within the approved budget. For a
+persistent stall use `/fix` with the symptom. For closed work use
+`/project Continue <name>` and review the next version.
 Never resend an assignment if you are unsure whether it arrived.
 
 ## 5. Accept the result
 
 Architect presents the last verification and any steps that only you can
 test. Run the app using its README. Review the results, the handoff at
-`applications/<project>/app/docs/handoff.md` and `/status release` before
+`applications/<project>/app/docs/handoff.md` and `/pstatus release` before
 signing off. Changed files invalidate the check. Installs, credential access,
 irreversible changes, signing, pushing and publishing require separate approval.
 

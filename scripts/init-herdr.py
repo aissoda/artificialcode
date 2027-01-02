@@ -1,4 +1,4 @@
-"""Initialize Herdr V2 from a fresh Artificialcode clone."""
+"""Initialize Herdr V3 from a fresh Artificialcode clone."""
 import argparse
 import json
 import os
@@ -63,7 +63,7 @@ def initialize(root=ROOT, *, timeout=30):
     python = sys.executable
     subprocess.run([python, ".herdr/bootstrap.py", "--apply"], cwd=root, check=True)
     subprocess.run([python, "scripts/doctor.py"], cwd=root, check=True)
-    return "Herdr V2 initialized"
+    return "Herdr V3 initialized"
 
 
 def main():

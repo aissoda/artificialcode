@@ -1,8 +1,52 @@
-# Herdr V2 operations
+# Herdr V3 operations
 
 For normal use open **Artificialcode → Architect** and type `/project`.
-See the [four commands](../commands.md) or [web planning contract](web.md).
+See the [four commands](../commands.md) or [blueprint format](web.md).
 Run the following shell commands from the checkout root in **Verify**.
+
+## Existing three-role spaces
+
+Keep the existing registry. Finish open V2 work under the original terms;
+use [V2 instructions](legacy-lead.md) for those scopes only. Start new work
+with the V3 procedure below. To revert the software, first close the scope,
+check revoked grants, preserve the registry and local edits, then restore
+the matching V2 controller, settings, commands and guides together. The
+six-role rollback below is only for the earlier V1 migration.
+
+## V3 approval and recovery
+
+Architect writes `.workspace/proposals/SLUG.json`. With planning permission,
+`python3 .herdr/orchestrator.py review SLUG` compiles a private copy and
+starts the planning scope. Run `python3 .herdr/coordinator.py start` once
+after opening or resuming either scope. After independent review use
+`python3 .herdr/orchestrator.py preview`. Only with explicit development
+approval of that exact version, use **Allow once** for
+`python3 .herdr/orchestrator.py build SLUG DIGEST`. Review all replacements,
+time, turn and token limits, automatic recovery and unsandboxed host tests.
+Each scope starts its own budget. See [the blueprint guide](web.md) for
+coverage, checkpoints and delivery criteria.
+
+- Only one role may write. During an assignment, return `BLOCKED <ID>` and
+  `ASK: @Peer question` on the next line to consult either peer or `@both`.
+  The coordinator revokes write access before consultations and checks.
+  Repeated identical questions in a task stop for inspection.
+- After two failed Developer repairs Debugger becomes the exclusive fixer.
+  Architect reviews the result. Repeated failures require a different strategy.
+  Exhaustion or no progress prompts Architect to reassess. A deferred task
+  blocks its dependents and delivery; independent tasks can continue.
+- A local supervisor checks the coordinator every 30 seconds and restarts
+  it from the saved checkpoint after an exit. After two minutes of unexplained
+  inactivity it checks for work, and after five it requests a Debugger
+  diagnosis and Architect decision. Active turns, checks, pauses and quota
+  waits are excluded. Confirmed quota responses back off from five minutes
+  to one hour. A writer's files are checked before another assignment.
+- `/control pause` revokes V3 writer grants. Inspect `/pstatus issues` and
+  verify access with `python3 .herdr/rescue.py status` before resuming.
+  Investigate an interrupted check or uncertain submission before closing.
+  Never replay an uncertain turn. Expired or exhausted approvals need a new
+  plan version. Preserve work, backups, evidence and unresolved obligations.
+- `/pstatus release` verifies the latest completed candidate. Present all
+  manual tests together for explicit human sign-off.
 
 ## Upgrading from six roles
 
@@ -52,7 +96,7 @@ For an existing idle Build session in a manually created Debugger tab,
 verify its identity before `python3 .herdr/bootstrap.py --apply --adopt-debugger SESSION_ID`.
 This selects the restricted Debugger profile and retains its chat.
 
-## Approval and scope
+## Legacy V2 approval and scope
 
 Architect is the `lead` profile. Use **Allow once** for `draft`, `approve`
 and `verifyfirst`. Authorize only the exact project, checks and recovery you
@@ -68,7 +112,21 @@ python3 .herdr/coordinator.py start
 ```
 
 Developer may edit `.workspace/drafts/my-app/frontend/` and `design.json`.
-The controller checks the preview and Debugger reviews it against the
+Herdr checks retained manifests before dispatch and checks the saved file
+again before Chrome. Developer shell access is not a prerequisite. For a
+required pre-write check of a separate proposal, see the staging and
+consultation procedure in `.herdr/legacy-web.md`. Never retry a closed task by hand.
+
+To authorize automatic exclusive recovery, include `--recover` on that
+**draft** command at approval time. After two failed Developer repairs the
+controller revokes Developer access before transferring only those same two
+paths for a new Debugger X assignment. Debugger access is revoked before
+checks. Further repairable failures stay with Debugger, up to five starts in
+one hour with a no-progress stop. Architect independently reviews that draft,
+including retained work after an interrupted handoff. No real app access,
+permanent grant or approval of a later stage is implied.
+
+Normally the controller checks the preview and Debugger reviews it against the
 wireframe. After closure, `python3 .herdr/orchestrator.py preview` serves
 the frozen sample site on loopback for 30 minutes. Check every page, goal
 and replacement. Revisions require another draft review. With explicit
@@ -107,15 +165,18 @@ in `app/`, and the Waktu Gradle checks. Python and Node require a passing
 test. `verifyfirst` starts with a check in place of the initial edit.
 Omit `--recover` to withhold exclusive Debugger recovery.
 
-## What the coordinator checks
+## Legacy V2 checks
 
 1. Developer writes tests and implementation, reports changes and hands off
    with checks pending. The controller runs the app suite, any additional
    approved harness and the relevant design journeys. The last milestone
    repeats design checks across all pages. A hung native check is terminated
    after ten minutes. Keep generated artifacts out of the source tree.
-2. A failing check or `FIX` goes directly to Developer. Repair two requires
-   a revised `Strategy:` in the reply. Drafts allow two repairs. For apps,
+2. Routine failures go directly to Developer. Drafts allow two Developer repairs.
+   If a coordinated draft check still fails after repair one, Debugger
+   diagnoses it read-only and Architect rules before repair two. If that
+   fails, an approved draft recovery starts automatically. Without it, access
+   closes. For apps, repair two requires a revised `Strategy:` and
    approved recovery transfers the exclusive writer grant after two routine
    repairs or on an explicit recovery finding. Without it, the Developer
    limit is five repairs per milestone. Debugger may start up to five repairs
@@ -123,9 +184,14 @@ Omit `--recover` to withhold exclusive Debugger recovery.
 3. On green checks, Debugger reviews read-only on Astra high. Architect
    reviews any milestone in which Debugger wrote code, including repairs
    outstanding when a project reopens. Recheck after every repair.
-   `DECISION` directs in-scope conflicts to Architect with Debugger
-   advice. A ruling alone never passes a milestone. Critical risk, missing
-   authority, conflicting reports or exhausted limits stop the run.
+   On coordinated drafts and apps, Developer reports an unclear failure with
+   `BLOCKED <current ID>` then `DEBUG: <question>` or an in-scope conflict with
+   `DECISION: <question>`. Debugger diagnoses read-only, then Architect decides.
+   A `FIX:` ruling sends both the recommendation and decision in the next
+   Developer repair, not a separate chat message. This uses the existing repair
+   budget. Exclusive Debugger repair requires approval for that scope.
+   Neither consultation counts as a passing review. Critical
+   risk, missing authority, conflicting reports or exhausted limits stop the run.
 4. `EVIDENCE` requests one recheck and review for missing proof. Check the
    full `.workspace/evidence/<project>/` record before requesting this.
    For Node, print `EVIDENCE case-name: observations` on one line per probe.
@@ -134,7 +200,7 @@ Omit `--recover` to withhold exclusive Debugger recovery.
 5. Project snapshots include untracked files, with exclusions for `.git`,
    `node_modules`, `.venv`, `__pycache__` and Waktu build caches. Keep inputs
    and tooling stable. Changed source, evidence from any milestone or references invalidate
-   verification. `/status release` checks the latest completed candidate
+    verification. `/pstatus release` checks the latest completed candidate
    and lists human-only steps immediately before explicit sign-off.
 
 An optional additional `--browser tests/recovery.html` requires explicit
@@ -146,9 +212,9 @@ uses a fresh profile and loopback origin. The controller validates every
 line before shortening the report. This extra harness is independent of
 the automatic web design checks.
 
-## Interruptions and diagnosis
+## Legacy V2 interruptions and diagnosis
 
-Use `/status issues`, then `/fix` for diagnosis. A local lock serializes
+Use `/pstatus issues`, then `/fix` for diagnosis. A local lock serializes
 coordinators. No login hook is installed. The controller checks original
 message IDs, retries transient transport failures with backoff and leaves
 uncertain deliveries for inspection. Never replay an uncertain assignment.
@@ -183,7 +249,24 @@ For a separate single-file grant from Verify with all scopes closed, use
 are `.herdr/bootstrap.py` and `.herdr/history.py`. Revoke the grant with
 `close` once idle and inspect the diff before running modified tools.
 
-`/status messages` shows recent Architect–Debugger exchanges. `/status usage`
+## Three-role mailbox
+
+Architect, Developer and Debugger can consult either peer or both. In a
+direct conversation the role runs `python3 .herdr/coordinator.py relay` once
+and finishes that turn with `HERDR: @Developer question` (substitute
+`@Architect`, `@Debugger` or `@both`; 600 characters total). A leading
+`Developer,` also addresses Developer. Unaddressed Architect messages still
+go to Debugger; unaddressed Developer and Debugger messages go to Architect.
+The latter's original one-way notification format remains available.
+
+Only the final public-safe note is sent. Addressed answers return once to
+the sender, not to the other respondent. Messages are shared locally through
+`/pstatus messages`; never put sensitive information in them. Consultations
+wait for idle, grant-free recipients and watched work takes priority.
+Developer can initiate only outside an open scope. No advisory may delegate,
+authorize, edit, replace a task receipt or initiate another exchange.
+
+`/pstatus messages` shows recent three-role exchanges. `/pstatus usage`
 reports recorded worker usage. The private registry retains up to 20 closed
 scopes. To review recent chat locally use `python3 .herdr/history.py Architect
 --limit 40`. Inspect the text for sensitive data. Only share reviewed decisions

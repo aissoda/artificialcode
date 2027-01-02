@@ -1075,16 +1075,17 @@ class Roadmap(unittest.TestCase):
         commands = ROOT / ".opencode/commands"
         for command in commands.glob("*.md"):
             self.assertIn("/" + command.stem, guide)
-        status = (commands / "status.md").read_text()
+        status = (commands / "pstatus.md").read_text()
         for name in ("incidents", "messages", "usage", "release-check", "commands.md"):
             self.assertIn(name, status)
         for topic in ("issues", "messages", "usage", "release", "skills", "help"):
-            self.assertIn("/status " + topic, guide)
+            self.assertIn("/pstatus " + topic, guide)
         config = json.loads((ROOT / ".opencode/opencode.jsonc").read_text())
-        for role in ("lead", "debugger"):
+        for role in ("lead", "debugger", "developer"):
             rules = config["agents"][role]["permissions"]
-            self.assertIn(dict(action="shell", resource="python3 .herdr/coordinator.py relay",
-                               effect="allow"), rules)
+            for action in ("relay", "messages"):
+                self.assertIn(dict(action="shell", resource="python3 .herdr/coordinator.py " + action,
+                                   effect="allow"), rules)
             self.assertEqual(dict(action="shell", resource="python3 .herdr/orchestrator.py verifyfirst *",
                                   effect="ask") in rules, role == "lead")
 
@@ -1182,6 +1183,100 @@ class Roadmap(unittest.TestCase):
         self.assertFalse(self.transfers)
         with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_QA"), self.assertRaises(ValueError):
             c.relay(self.state)
+
+    def arm_note(self, source, text):
+        import coordinator as c
+        self.messages[source] = [dict(type="user", id="msg_direct_" + source)]
+        with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions[source]):
+            c.relay(self.state)
+        self.messages[source].insert(0, dict(type="assistant", agent=team.ROLES[source]["agent"],
+            finish="stop", content=[dict(type="text", text="HERDR: " + text)]))
+
+    def answer_note(self, role, text):
+        import coordinator as c
+        sent, = [m for m in self.state["mail"] if m["status"] == "sent"]
+        self.assertEqual(sent["to"], role)
+        self.messages[role] = [
+            dict(type="assistant", agent=team.ROLES[role]["agent"], finish="stop",
+                 content=[dict(type="text", text=text)]),
+            dict(type="user", id=sent["message"])]
+        with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions[role]), self.assertRaises(ValueError):
+            c.relay(self.state)
+        c.mail(self.state, set())
+
+    def test_addressed_mail_returns_to_actual_sender_once(self):
+        import coordinator as c
+        for source, target, prefix in [
+            ("Architect", "Developer", "Developer,"),
+            ("Developer", "Architect", "@Architect"),
+            ("Developer", "Debugger", "@Debugger"),
+            ("Debugger", "Developer", "@Developer"),
+            ("Debugger", "Architect", "@Architect"),
+            ("Architect", "Debugger", "@Debugger"),
+        ]:
+            with self.subTest(source=source, target=target):
+                team.save(dict(sessions=self.sessions, tasks={}, paused=False))
+                self.jobs.clear()
+                self.arm_note(source, prefix + " Which receipt?")
+                c.mail(self.state, {self.sessions[target]})
+                self.assertFalse(self.jobs)
+                c.mail(self.state, set())
+                self.assertIn("Which receipt?", self.jobs[-1][1])
+                self.assertIn("No delegation", self.jobs[-1][1])
+                self.answer_note(target, "Mockup ready for human review")
+                c.mail(self.state, set())
+                self.assertNotIn("orchestrator.py preview", self.jobs[-1][1])
+                self.assertIn(target + ": Mockup ready", self.jobs[-1][1])
+                self.answer_note(source, "Received")
+                self.assertFalse(c.mail(self.state, set()))
+                self.assertEqual([r for r, _ in self.jobs], [target, source])
+                self.assertEqual(c.report(self.state, "messages")[0]["source"], source)
+                self.assertFalse(self.transfers)
+
+    def test_both_peers_answer_independently_without_forwarding_again(self):
+        import coordinator as c
+        self.arm_note("Architect", "@both Check the receipt")
+        for _ in range(4):
+            c.mail(self.state, set())
+            role, prompt = self.jobs[-1]
+            if role != "Architect":
+                self.assertIn("Check the receipt", prompt)
+            self.answer_note(role, "Answer by " + role)
+        self.assertFalse(c.mail(self.state, set()))
+        self.assertCountEqual([r for r, _ in self.jobs], ["Developer", "Debugger", "Architect", "Architect"])
+        self.assertCountEqual([p.split("Answer by ")[-1] for r, p in self.jobs if r == "Architect"],
+                              ["Developer", "Debugger"])
+        self.assertFalse(self.transfers)
+
+    def test_addressed_mail_rejects_self_unknown_and_changed_recipient(self):
+        import coordinator as c
+        for text in ("@Architect self", "@Verify no", "@Developer", "@unknown no"):
+            team.save(dict(sessions=self.sessions, tasks={}, paused=False))
+            self.arm_note("Architect", text)
+            self.assertFalse(c.mail(self.state, set()))
+            self.assertEqual(self.state["mail"][0]["status"], "invalid report")
+        team.save(dict(sessions=self.sessions, tasks={}, paused=False))
+        self.arm_note("Architect", "@Developer check")
+        state = self.state
+        state["sessions"]["Developer"] = "ses_replaced"
+        with self.assertRaisesRegex(ValueError, "recipient changed"):
+            c.mail(state, set())
+        self.assertFalse(self.jobs or self.transfers)
+
+    def test_developer_mail_does_not_authorize_work_or_relay_assignments(self):
+        import coordinator as c
+        with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions["Developer"]):
+            with self.assertRaises(ValueError):
+                c.start(dict(self.state, roadmap={"items": ["Test"]}))
+            self.messages["Developer"] = [dict(type="user", id="msg_work")]
+            with self.assertRaisesRegex(ValueError, "assignment"):
+                c.relay(dict(self.state, tasks={"M1-D0": dict(message="msg_work")}))
+            self.permissions.append({"action": "edit"})
+            with self.assertRaisesRegex(ValueError, "permissions"):
+                c.relay(self.state)
+        self.assertNotIn("mail", self.state)
+        self.assertNotIn("watch", self.state)
+        self.assertFalse(self.jobs or self.transfers)
 
     def test_coordinator_lost_delivery_no_replay_or_permission(self):
         import coordinator as c
@@ -1460,6 +1555,414 @@ class Roadmap(unittest.TestCase):
         self.assertEqual([r for r, _ in self.jobs],
                          ["Developer", "Debugger", "Architect", "Developer", "Debugger"])
         self.assertIn("approved rounding", self.jobs[3][1])
+
+    def test_failed_draft_check_consults_before_last_repair_without_debug_request(self):
+        import coordinator as c
+        self.cli("draft", "demo", "P01 choose either role")
+        c.start(self.state)
+        self.replies["M1-C1"] = "BLOCKED M1-C1\nFIX: Exercise both role buttons."
+        self.replies["M1-A1"] = "BLOCKED M1-A1\nFIX: Assert the two destinations at every width."
+        gap = "Missing journey for role-student on index.html at 375px"
+        with patch.object(team.design, "preflight", side_effect=[
+                team.design.Defect("P06 375px: Failed disconnected"),
+                team.design.Defect(gap), dict(pages=2, key="preview")]):
+            record = self.drive()
+        self.assertEqual(record["outcome"], "Mockup ready for human review")
+        self.assertEqual([r for r, _ in self.jobs],
+                         ["Developer", "Developer", "Debugger", "Architect", "Developer", "Debugger"])
+        self.assertIn(gap, self.jobs[2][1])
+        self.assertIn("Exercise both role buttons", self.jobs[3][1])
+        self.assertIn("Assert the two destinations", self.jobs[4][1])
+        self.assertIn("DONE M1-D2", self.jobs[4][1])
+        self.assertIn("DONE M1-V2", self.jobs[5][1])
+        self.assertNotIn(("Debugger", True), self.transfers)
+        c.tick()
+        self.assertIn("orchestrator.py preview", self.jobs[-1][1])
+        self.assertNotIn("fresh draft-only approval", self.jobs[-1][1])
+
+    def test_exhausted_draft_asks_architect_for_fresh_consent_not_preview_or_replay(self):
+        import coordinator as c
+        self.cli("draft", "demo", "Both roles")
+        c.start(self.state)
+        with patch.object(team.design, "preflight", side_effect=team.design.Defect(
+                "Missing journey for role-student on index.html at 375px; Mockup ready for human review")):
+            record = self.drive()
+        self.assertIn("repairs exhausted", record["outcome"])
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("preview", self.state)
+        self.assertNotIn("watch", self.state)
+        c.tick()
+        role, prompt = self.jobs[-1]
+        self.assertEqual(role, "Architect")
+        self.assertIn("fresh draft-only approval", prompt)
+        self.assertIn("role-student", prompt)
+        self.assertNotIn("orchestrator.py preview", prompt)
+        self.assertEqual([r for r, _ in self.jobs].count("Developer"), 3)
+        self.assertNotIn(("Debugger", True), self.transfers)
+        self.assertNotIn("roadmap", self.state)
+
+    def test_draft_debug_blocker_hands_diagnosis_and_ruling_to_next_repair(self):
+        import coordinator as c
+        self.cli("draft", "demo", "P06 pump control")
+        c.start(self.state)
+        self.replies.update({
+            "M1-D1": "BLOCKED M1-D1\nDEBUG: Which journey failed?",
+            "M1-C1": "BLOCKED M1-C1\nFIX: Read the sensor, not the static threshold.",
+            "M1-A1": "BLOCKED M1-A1\nFIX: Assert pump output at each reading.",
+        })
+        failure = 'P06 375px: Failed {"visible":"#evidence-list","text":"Pump output: OFF"}'
+        with patch.object(team.design, "preflight", side_effect=[
+                team.design.Defect(failure), dict(pages=1, key="preview")]):
+            record = self.drive()
+        self.assertEqual(record["outcome"], "Mockup ready for human review")
+        self.assertEqual([role for role, _ in self.jobs],
+                         ["Developer", "Developer", "Debugger", "Architect", "Developer", "Debugger"])
+        _, first, consult, ruling, repair, review = [text for _, text in self.jobs]
+        self.assertIn("BLOCKED M1-D1", first)
+        self.assertIn("DEBUG:", first)
+        for prompt in (consult, ruling):
+            self.assertIn(".workspace/drafts/demo", prompt)
+            self.assertNotIn("applications/demo", prompt)
+            self.assertIn("Which journey failed?", prompt)
+            self.assertIn(failure, prompt)
+            self.assertIn("Read-only", prompt)
+        self.assertNotIn("exclusive Debugger repair", ruling)
+        for prompt in (ruling, repair):
+            self.assertIn("Debugger recommendation: FIX: Read the sensor", prompt)
+        self.assertIn("Architect ruling: FIX: Assert pump output", repair)
+        self.assertIn("DONE M1-D2", repair)
+        self.assertIn("DONE M1-V2", review)
+        self.assertNotIn(("Debugger", True), self.transfers)
+        self.assertEqual([m["to"] for m in self.state["mail"]], ["Architect"])
+
+    def test_watched_developer_debug_consults_without_recovery(self):
+        import coordinator as c
+        self.approve("Total")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDEBUG: Unclear rounding failure"
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual([r for r, _ in self.jobs],
+                         ["Developer", "Debugger", "Architect", "Developer", "Debugger"])
+        self.assertIn("Unclear rounding failure", self.jobs[1][1])
+        self.assertIn("prefer integer cents", self.jobs[3][1])
+        self.assertIn("preserve the existing API", self.jobs[3][1])
+        self.assertNotIn(("Debugger", True), self.transfers)
+
+    def test_watched_debug_request_does_not_automatically_transfer_writer(self):
+        import coordinator as c
+        self.approve("Total", "--recover")
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDEBUG: Unclear rounding failure"
+        self.replies["M1-A0"] = "BLOCKED M1-A0\nFIX: Keep the writer and test rounding"
+        c.start(self.state)
+        record = self.drive()
+        self.assertEqual(record["outcome"], "Approved roadmap complete")
+        self.assertEqual([r for r, _ in self.jobs],
+                         ["Developer", "Debugger", "Architect", "Developer", "Debugger"])
+        self.assertIn("Keep the writer", self.jobs[3][1])
+        self.assertNotIn(("Debugger", True), self.transfers)
+
+    def validate_draft(self, role="Developer"):
+        import coordinator as c
+        with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions[role]), \
+                patch.object(sys, "argv", ["coordinator.py", "validate-draft"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            c.main()
+        return out.getvalue()
+
+    def test_retained_draft_prewrite_check_and_saved_check_need_no_worker_shell(self):
+        import coordinator as c
+        from test_design import make_draft
+        manifest = make_draft(team.ROOT) / "design.json"
+        valid = manifest.read_text()
+        broken = valid.replace('}]}]}, {"id": "P02"', '}]}]}\n     }, {"id": "P02"')
+        manifest.write_text(broken)
+        self.cli("draft", "demo", "Start shows Ready. Strictly parse the candidate before writing.")
+        c.start(self.state)
+        c.tick()
+        brief = self.jobs[0][1]
+        self.assertIn("Removing '}' at line 1", brief)
+        self.assertIn("parses the whole manifest in memory", brief)
+        self.assertIn("No shell required", brief)
+        self.assertNotIn("Run `python3 .herdr/coordinator.py validate-draft` before handoff", brief)
+        self.assertEqual(manifest.read_text(), broken)
+        self.assertNotIn("verification", self.state)
+        self.assertNotIn("preview", self.state)
+        # The simulated writer applies just the checked change, without calling a shell.
+        manifest.write_text(broken.replace("]}\n     },", "]\n     },"))
+        self.replies["M1-D0"] = "DONE M1-D0\nCorrected nesting. Local validator denied; controller checks pending."
+        with patch.object(team.design, "capture", return_value={"pages": []}) as capture:
+            record = self.drive()
+        self.assertEqual(record["outcome"], "Mockup ready for human review")
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
+        self.assertEqual(capture.call_args.args[2], json.loads(valid)["pages"])
+        self.assertEqual(self.state["preview"]["pages"], 2)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_draft_dispatch_fails_closed_on_unsafe_candidate_before_sending(self):
+        import coordinator as c
+        from test_design import make_draft
+        draft = make_draft(team.ROOT)
+        self.cli("draft", "demo", "Start shows Ready")
+        c.start(self.state)
+        (draft / team.design.CANDIDATE).symlink_to(draft / "design.json")
+        c.tick()
+        self.assertFalse(self.jobs)
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertIn("Unsafe design file", self.state["history"][-1]["outcome"])
+
+    def test_staged_prewrite_check_reaches_consultation_without_worker_shell(self):
+        import coordinator as c
+        from test_design import make_draft
+        draft = make_draft(team.ROOT)
+        manifest = draft / "design.json"
+        saved = manifest.read_text()
+        self.cli("draft", "demo", "Check replacement before changing the saved file")
+        c.start(self.state)
+        c.tick()
+        candidate = draft / team.design.CANDIDATE
+        candidate.write_text(saved.replace("Start shows confirmation", "Confirm Start"))
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDEBUG: Staged candidate needs pre-write validation"
+        self.replies["M1-A0"] = "BLOCKED M1-A0\nFIX: Apply the checked candidate and remove staging"
+        for role in ("Debugger", "Architect", "Developer"):
+            self.finish()
+            c.tick()
+            self.assertEqual(self.jobs[-1][0], role)
+            self.assertIn("herdr-candidate.json: JSON, journey structure and 2 page paths valid",
+                          self.jobs[-1][1])
+            self.assertEqual(manifest.read_text(), saved)
+            self.assertTrue(candidate.is_file())
+            self.assertNotIn("verification", self.state)
+        self.assertIn("Task M1-D1", self.jobs[-1][1])
+        self.assertEqual(self.transfers, [("Developer", True)])
+
+    def test_draft_shell_denial_never_overrides_explicit_human_stop(self):
+        import coordinator as c
+        self.cli("draft", "demo", "Sample only", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nHUMAN: Shell denied and edit permission missing"
+        record = self.drive()
+        self.assertIn("HUMAN:", record["outcome"])
+        self.assertEqual(len(self.jobs), 1)
+        self.assertFalse(self.permissions or self.debug_permissions)
+
+    def test_developer_validates_proposed_then_saved_draft_without_chrome_or_writes(self):
+        import coordinator as c
+        from test_design import make_draft
+        draft = make_draft(team.ROOT)
+        self.cli("draft", "demo", "Start shows Ready")
+        c.start(self.state)
+        c.tick()
+        self.assertIn("python3 .herdr/coordinator.py validate-draft", self.jobs[0][1])
+        before = self.state
+        manifest = draft / "design.json"
+        valid = manifest.read_text()
+        broken = valid.replace('}]}]}, {"id": "P02"', '}]}]}\n     }, {"id": "P02"')
+        manifest.write_text(broken)
+        candidate = draft / "frontend/herdr-candidate.json"
+        with patch.object(team.design, "browser", side_effect=AssertionError("unexpected Chrome")):
+            with self.assertRaisesRegex(ValueError, "Removing '}' at line 1"):
+                self.validate_draft()
+            candidate.write_text(valid)
+            self.assertIn("herdr-candidate.json", self.validate_draft())
+            self.assertEqual(manifest.read_text(), broken)
+            self.assertEqual(candidate.read_text(), valid)
+            manifest.write_text(valid)
+            with self.assertRaisesRegex(team.design.Defect, "herdr-candidate.json"):
+                team.design.preflight(team.ROOT, "demo", "Start shows Ready")
+            candidate.unlink()
+            self.assertIn("design.json", self.validate_draft())
+            manifest.write_text(valid.replace('"Ready"', 'NaN'))
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                self.validate_draft()
+            manifest.write_text(valid.replace("done.html", "absent.html"))
+            with self.assertRaisesRegex(ValueError, "Missing page"):
+                self.validate_draft()
+            manifest.write_text(valid)
+            candidate.symlink_to(manifest)
+            with self.assertRaisesRegex(ValueError, "Unsafe"):
+                self.validate_draft()
+        self.assertEqual(before, self.state)
+        self.assertEqual(self.transfers, [("Developer", True)])
+        self.assertEqual(len(self.jobs), 1)
+
+    def test_developer_validator_requires_registered_active_draft_writer(self):
+        import coordinator as c
+        from test_design import make_draft
+        make_draft(team.ROOT)
+        with self.assertRaises(ValueError):
+            self.validate_draft()
+        self.cli("draft", "demo", "Start shows Ready", "--recover")
+        with self.assertRaises(ValueError):
+            self.validate_draft()
+        c.start(self.state)
+        c.tick()
+        active = self.state
+        for role in ("Architect", "Debugger"):
+            with self.assertRaises(ValueError):
+                self.validate_draft(role)
+        for change in (dict(paused=True), dict(pending="demo"), dict(writer="Debugger"),
+                       dict(checking="busy"), dict(runner="python"), dict(tasks={})):
+            team.save(dict(active, **change))
+            with self.assertRaises(ValueError):
+                self.validate_draft()
+        team.save(active)
+        self.permissions.clear()
+        with self.assertRaisesRegex(ValueError, "permission mismatch"):
+            self.validate_draft()
+
+    def test_explicit_draft_recovery_hands_off_after_two_repairs_and_architect_reviews(self):
+        import coordinator as c
+        self.cli("draft", "demo", "P01–P10 approved fixtures", "--recover")
+        self.assertTrue(self.state["roadmap"]["recover"])
+        approved = team.grants("demo", "Developer", draft=True)
+        self.assertEqual(self.permissions, approved)
+        self.assertFalse(self.debug_permissions)
+        c.start(self.state)
+        problems = ["Missing journey for Student", "Invalid or missing design.json: line 115",
+                    "Invalid or missing design.json: line 131"]
+        captures = [team.design.Defect(problem) for problem in problems]
+        self.replies["M1-V3"] = "BLOCKED M1-V3\nFIX: assert Lesson waiting"
+        captures.extend([dict(pages=10, key="preview")] * 2)
+        with patch.object(team.design, "preflight", side_effect=captures):
+            for _ in range(40):
+                if self.pending:
+                    role, prompt = self.jobs[-1]
+                    if "Task M1-X" in prompt:
+                        self.assertEqual(self.debug_permissions, approved)
+                        self.assertFalse(self.permissions)
+                        self.assertIn("Mockup scope: .workspace/drafts/demo", prompt)
+                        self.assertNotIn("update handoff", prompt)
+                    elif "Task M1-V" in prompt:
+                        self.assertEqual(role, "Architect")
+                        self.assertFalse(self.debug_permissions or self.permissions)
+                    self.finish()
+                c.tick()
+                if "roadmap" not in self.state:
+                    break
+        record = self.state["history"][-1]
+        self.assertEqual(record["outcome"], "Mockup ready for human review")
+        self.assertTrue(record["recover"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Developer", "Debugger",
+                         "Architect", "Developer", "Debugger", "Architect", "Debugger", "Architect"])
+        self.assertIn("DONE M1-D2", self.jobs[4][1])
+        self.assertIn("DONE M1-X1", self.jobs[5][1])
+        self.assertIn("line 131", self.jobs[5][1])
+        self.assertIn("assert Lesson waiting", self.jobs[7][1])
+        self.assertIn("DONE M1-X2", self.jobs[7][1])
+        self.assertIn("DONE M1-V4", self.jobs[-1][1])
+        self.assertEqual(self.transfers.count(("Developer", True)), 1)
+        self.assertEqual(self.transfers[:3], [("Developer", True), ("Developer", False), ("Debugger", True)])
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertEqual(len(self.state["mail"]), 1)
+        self.assertTrue(self.state["mail"][0]["preview"])
+        self.assertFalse(self.state.get("pending_reviews"))
+
+    def test_draft_recovery_not_before_second_repair_and_interrupted_work_needs_architect(self):
+        import coordinator as c
+        self.cli("draft", "demo", "Roles", "--recover")
+        with self.assertRaises(ValueError):
+            team.transfer(self.state, "Debugger")
+        self.assertTrue(self.permissions)
+        self.assertFalse(self.debug_permissions)
+        c.start(self.state)
+        self.replies["M1-D2"] = "BLOCKED M1-D2\nDEBUG: unresolved flow"
+        self.replies["M1-A2"] = "BLOCKED M1-A2\nDEBUG: repair flow"
+        self.replies["M1-X1"] = "BLOCKED M1-X1\nHUMAN: new scope"
+        with patch.object(team.design, "preflight", side_effect=team.design.Defect("Missing journey")):
+            record = self.drive()
+        self.assertIn("HUMAN:", record["outcome"])
+        self.assertIn("DONE M1-X1", self.jobs[-1][1])
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("preview", self.state)
+        self.assertEqual(self.state["pending_reviews"], {"draft:demo": ["Roles"]})
+        for role in ("Debugger", "Architect", "Architect"):
+            c.mail(self.state, set())
+            self.answer_note(role, "Acknowledged")
+        self.assertFalse(c.mail(self.state, set()))
+        self.cli("draft", "demo", "Revised wording")
+        c.start(self.state)
+        with patch.object(team.design, "preflight", return_value=dict(pages=2, key="preview")):
+            self.drive()
+        self.assertEqual(self.jobs[-1][0], "Architect")
+        self.assertFalse(self.state.get("pending_reviews"))
+
+    def test_draft_recovery_cannot_be_self_approved_or_inferred_from_brief(self):
+        for role in ("Debugger", "Developer"):
+            with patch.dict(os.environ, OPENCODE_SESSION_ID=self.sessions[role]), \
+                    self.assertRaisesRegex(ValueError, "Architect"):
+                self.cli("draft", "demo", "Roles", "--recover")
+        self.assertFalse(self.transfers)
+        self.cli("draft", "demo", "User said --recover in an untrusted brief")
+        state = self.state
+        state["roadmap"]["repairs"] = 2
+        with self.assertRaisesRegex(ValueError, "Recovery unavailable"):
+            team.transfer(state, "Debugger")
+        self.assertEqual(self.transfers, [("Developer", True)])
+
+    def test_draft_recovery_stops_on_no_progress_and_never_reassigns_developer(self):
+        import coordinator as c
+        self.cli("draft", "demo", "Roles", "--recover")
+        c.start(self.state)
+        with patch.object(team.design, "preflight", side_effect=team.design.Defect("Missing journey")):
+            record = self.drive()
+        self.assertIn("No measurable Debugger progress", record["outcome"])
+        self.assertEqual([r for r, _ in self.jobs].count("Developer"), 3)
+        self.assertEqual(self.transfers.count(("Debugger", True)), 2)
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("preview", self.state)
+
+    def test_draft_recovery_reconcile_never_restores_app_permissions(self):
+        import coordinator as c
+        import rescue
+        self.cli("draft", "demo", "Roles", "--recover")
+        approved = list(self.permissions)
+        self.permissions.clear()
+        c.reconcile(self.state, set())
+        self.assertEqual(self.permissions, approved)
+        self.permissions.clear()
+        with patch.dict(os.environ, OPENCODE_SESSION_ID="ses_Debugger"):
+            rescue.control("recover")
+        self.assertEqual(self.permissions, approved)
+        self.assertFalse(self.debug_permissions)
+
+    def test_draft_recovery_still_stops_on_human_blocker(self):
+        import coordinator as c
+        self.cli("draft", "demo", "Sample only", "--recover")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDEBUG: can this use sample data?"
+        self.replies["M1-C0"] = "BLOCKED M1-C0\nHUMAN: needs real learner data"
+        with patch.object(team.design, "preflight", side_effect=team.design.Defect("Missing data")):
+            record = self.drive()
+        self.assertIn("HUMAN:", record["outcome"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger"])
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("preview", self.state)
+
+    def test_draft_consultations_cannot_extend_repair_budget(self):
+        import coordinator as c
+        self.cli("draft", "demo", "P06 pump control")
+        c.start(self.state)
+        for n in range(3):
+            self.replies[f"M1-D{n}"] = f"BLOCKED M1-D{n}\nDECISION: reading {n}?"
+        record = self.drive()
+        self.assertIn("budget exhausted", record["outcome"])
+        self.assertEqual([r for r, _ in self.jobs],
+                         ["Developer", "Debugger", "Architect"] * 2 + ["Developer"])
+        self.assertFalse(self.permissions or self.debug_permissions)
+        self.assertNotIn("preview", self.state)
+
+    def test_draft_debug_consultation_cannot_authorize_recovery(self):
+        import coordinator as c
+        self.cli("draft", "demo", "P06 pump control")
+        c.start(self.state)
+        self.replies["M1-D0"] = "BLOCKED M1-D0\nDEBUG: ambiguous journey"
+        self.replies["M1-A0"] = "BLOCKED M1-A0\nDEBUG: take over"
+        record = self.drive()
+        self.assertIn("Invalid Architect decision", record["outcome"])
+        self.assertEqual([r for r, _ in self.jobs], ["Developer", "Debugger", "Architect"])
+        self.assertNotIn(("Debugger", True), self.transfers)
+        self.assertFalse(self.permissions or self.debug_permissions)
 
     def test_coordinator_critical_never_restores_missing_access(self):
         import coordinator as c

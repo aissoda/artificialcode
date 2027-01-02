@@ -27,7 +27,7 @@ class InitHerdr(unittest.TestCase):
                 patch.object(init_herdr.time, "monotonic", side_effect=[0, 0, 0, 1]):
             result = init_herdr.initialize(ROOT, timeout=2)
 
-        self.assertEqual(result, "Herdr V2 initialized")
+        self.assertEqual(result, "Herdr V3 initialized")
         self.assertEqual(calls[0], ["/bin/herdr-app", "ls"])
         self.assertEqual(calls[1], ["/bin/herdr-app", "ls"])
         self.assertEqual(calls[2], [init_herdr.sys.executable, ".herdr/bootstrap.py", "--apply"])

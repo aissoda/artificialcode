@@ -1,81 +1,91 @@
-# Web planning and verification
+# Herdr V3 blueprint
 
-Architect: use `/project` to agree on **every page** before implementation.
-Number views P01, P02, … and sketch them in the terminal. Include the primary
-task, navigation and return path, labels, buttons, expected result, validation,
-loading, empty, error and success states, keyboard order and mobile changes.
-Show the cross-page journey and which milestone tests each outcome. Example:
+Architect owns the specification. Read the handoff, existing plan and applicable
+project instructions. Identify the people, problem, success criteria, access
+levels, workflows, scope, exclusions and constraints. Group unresolved decisions
+by their impact. State reasonable assumptions and defaults. Use up to three
+design directions only when there is a meaningful choice.
 
-```text
-P01 · Tasks                      [New task] → P02
-┌───────────────────────────────────────────────┐
-│ Search tasks [_________________] [Clear]      │
-│ Today · 2                  [Sort by due date] │
-│ □ Draft outline                [Edit] → P02   │
-└───────────────────────────────────────────────┘
-Phone: stack search and sort. Empty: offer New task.
-Failed save: keep the input, focus the error, allow retry.
-```
-
-Get human feedback and explicit permission for an isolated interactive draft
-and local Chrome checks. Developer writes only `.workspace/drafts/SLUG/`:
-`frontend/` contains final-quality static files with relative links and local
-assets; `design.json` describes the same pages. Use predictable navigation,
-clear primary buttons, visible labels, accessible contrast and focus. Give
-immediate feedback without shifting layout. Use purposeful transitions (press
-100–160 ms, dropdown 150–250 ms, modal 200–300 ms). Respect reduced motion;
-avoid hover-only controls. Include touch and keyboard alternatives.
-
-Example for a single-page project:
+Save one proposal at `.workspace/proposals/SLUG.json`. Use a new positive version
+for each development approval. The proposal grants no rights. Example:
 
 ```json
 {
-  "rules": "System sans; #172234 on white; 8px spacing; 120ms press. Reduce motion to color only.",
-  "pages": [{
-    "id": "P01", "title": "Tasks", "path": "index.html?fixture=tasks",
-    "regions": {"header": "Title", "form": "Task and Add button", "#items": "Saved tasks"},
-    "instructions": "Add inserts a task, clears and refocuses the field. Stack controls on phones. Retain input on error.",
-    "flows": [{
-      "name": "Add a task and show it in the list",
-      "steps": [{"fill": "#task", "value": "Call Sam"}, {"click": "#add"}, {"visible": "#items", "text": "Call Sam"}]
-    }]
+  "version": 1,
+  "runner": "node",
+  "overview": "Teachers start a practice round on one device. No accounts, scoring or network storage.",
+  "architecture": "Static HTML with an ES module. Keep the current round in memory. Use textContent for names. No external requests.",
+  "requirements": {"R1":"A teacher can start a local practice round with the pointer or keyboard."},
+  "acceptance": {
+    "A1":{"requirement":"R1","test":"starts_round","outcome":"Start sets the active round and displays Ready."}
+  },
+  "rules":"System sans, white background, dark text. Focus visible. 120ms press feedback, no movement with reduced motion.",
+  "tokens":{"--space":"8px","--ink":"#171717"},
+  "preview":["P01"],
+  "pages":[{
+    "id":"P01","title":"Practice","path":"index.html",
+    "instructions":"Primary Start button below the title; full width on phones. Announce Ready in a live region.",
+    "regions":{"main":"Round","button":"Start"},"critical":["button"],"links":[],
+    "flows":[
+      {"name":"Start","steps":[{"click":"button"},{"visible":"#status","text":"Ready"}]},
+      {"name":"Keyboard","steps":[{"press":"Tab"},{"press":"Enter"},{"visible":"#status","text":"Ready"}]}
+    ]
   }],
-  "milestones": [{"goal": "Persist tasks across reloads and test invalid input and write errors.", "pages": ["P01"]}]
+  "tasks":[{"id":"T1","goal":"Start a practice round","needs":[],"checks":["A1"],"pages":["P01"]}],
+  "budget":{"minutes":120,"turns":30,"tokens":300000}
 }
 ```
 
-Use unique page IDs and local HTML paths (query or hash routes allowed).
-Regions are CSS selectors with short labels. Include each page in at least one
-milestone. Record each action as a journey with an observable end; read-only
-pages can have empty flows. `click`, `fill` with `value`, `select` with an option
-`value`, `visible` with optional `text`, and `hidden` take CSS selectors.
-`press` takes Enter, Escape, Space, Tab, ArrowDown or ArrowUp. Each flow starts
-fresh. By default each runs at all widths. Exercise enabled controls at each
-width where they appear, including controls revealed in menus and dialogs.
-Use stable, unique control IDs. Keep navigation in the same tab under the
-local preview path. Chrome rejects external destinations and popups.
-For a phone-only menu use `"widths": [375]` inside its flow and provide the
-equivalent desktop journey with `"widths": [768, 1440]`. Use region selectors
-that work across all three sizes. Use stable sample data, dates,
-images and fonts. No external calls, private data, secrets, dependency installs,
-test files or build tools in the draft. The server exposes relative files under
-a temporary local path. Use an explicit fixture URL to reproduce the mockup
-after integration. Normal app use must connect to the actual implementation.
+## Scope and evidence
 
-Chrome exercises the journeys and captures the initial and ending states at
-375, 768 and 1440 CSS pixels. Debugger compares the draft against the agreed
-wireframes and checks for missing states or misleading tests. Architect shares
-the local preview links (30 minutes), goals, files to replace and digest.
-Review feedback leads to another draft. Only explicit human approval promotes
-the exact reviewed source into `applications/SLUG/app/`.
+- `overview` includes the product brief, roles, journeys, business rules, risks
+  and exclusions. `architecture` describes stack, storage, boundaries, data
+  lifecycle, security, integration and failure recovery. Include `contracts`
+  (API and schema details) and `decisions` (options and rationale) where useful.
+- Use `python`, `node` or `waktu` (only for Waktu). Non-web plans omit
+  `pages`, `preview`, `rules` and `tokens`; tasks still have `pages: []`.
+  Acceptance names must match passing unittest methods, Node TAP test titles
+  or Android debug unit test names. Use simple unique names without spaces.
+  Include integration and regression coverage. Every requirement has acceptance
+  checks, every check has one owning task. Order vertical slices by `needs`.
+  Include shared changes and navigation destinations in the affected pages.
+- Use `P01` etc., local HTML paths with optional fixture query/hash, `links`
+  to other page IDs, stable CSS selectors for `regions`, and a subset of
+  selectors in `critical`. Describe labels, UI hierarchy, responsiveness,
+  transitions, keyboard focus, accessible names, permissions, loading, empty,
+  errors with retained input, success and return paths. Specify CSS custom
+  properties on `:root` using the exact values in `tokens`.
+- Assign each page's behavior to a task where its journeys can complete.
+  Use `click`, `fill`/`select` with `value`, or `press` (Enter, Escape, Tab,
+  Space, ArrowDown, ArrowUp). End with `visible` and optional `text`, or
+  `hidden`. `widths` may select a subset of 375, 768, 1440 per journey.
+  Exercise visible controls including revealed controls. Use `flows: []`
+  only for read-only screens. Test real integrations outside the fixture.
 
-The controller writes `output/SLUG/v001/` and later numbered versions. Use
-`Design-Rules.pdf` once, a skeletal PDF per page for layout and action notes,
-and `design-manifest.json` for the precise journeys and milestones. `frontend/`
-and PNGs are for reproducible comparisons. Read only relevant sections. Writers
-cannot change baselines. Keep the reviewed HTML/CSS, attach real behavior and
-write functional tests for the normal entry point, persistence and failures
-using the approved app runner. Run any approved loopback integration inside
-those tests, with temporary data and cleanup. Visual checks use the static
-fixture entry points; they cannot prove a backend works. All pages run on the
-last milestone. A changed browser, reference or stale evidence requires inspection.
+## Review and delivery
+
+1. Obtain limited planning authorization including local Chrome and automatic
+   sample-only repairs. Run `python3 .herdr/orchestrator.py review SLUG` and
+   `python3 .herdr/coordinator.py start`. Developer builds only representative
+   views with reusable static assets in the assigned isolated `frontend/`.
+   Initial layout, labels and tokens are checked before full interactions.
+   Debugger consolidates findings. Architect independently reviews any
+   Debugger edits. Revise and review again for material changes.
+2. Run `python3 .herdr/orchestrator.py preview` to present the reviewed plan,
+   links (30 minutes), scope, replacements, budget and digest. Only with the
+   user's development approval run `python3 .herdr/orchestrator.py build SLUG DIGEST`
+   then `python3 .herdr/coordinator.py start`. This authorizes the app template
+   for a new slug, app edits, local checks and automatic recovery. Tests can
+   execute arbitrary code as the user. Installs, publishing and external data
+   sharing need separate consent.
+3. The controller freezes `applications/SLUG/plan/vNNN/`, promotes reviewed
+   assets and stores visual references under `output/SLUG/`. Each task uses
+   the native suite and relevant page journeys. The last task checks every
+   acceptance name and all pages. Compare geometry within one CSS pixel and
+   critical regions exactly. Elsewhere allow channel differences up to 8 and
+   at most 0.01% larger differences. New views and interaction states become
+   baselines after independent review. These need explicit review against the
+   written design. Only sampled initial states have human-reviewed screenshots.
+4. Run the release check before presenting the combined manual list and
+   requesting explicit human sign-off. Keep all evidence local. Never
+   replace approved references to make tests pass.

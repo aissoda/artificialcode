@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import design
+if __name__ == "__main__":
+    sys.modules["orchestrator"] = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = json.loads(Path(__file__).with_name("workspace.json").read_text())
@@ -136,15 +138,15 @@ def scope(name):
     return path
 
 
-def grants(name, role, *, draft=False):
+def grants(name, role, *, draft=False, draft_recovery=False):
     rules = []
     if role in ("Developer", "Debugger"):
         # OpenCode matches internal edits relative to the validated session root.
         project = scope(name).relative_to(ROOT).as_posix()
         paths = [project + "/app/*"]
         if draft:
-            if role != "Developer":
-                raise ValueError("Drafts are Developer-only")
+            if role != "Developer" and not draft_recovery:
+                raise ValueError("Drafts require separate recovery approval")
             directory = design.directory(ROOT, name).relative_to(ROOT).as_posix()
             paths = [directory + "/frontend/*", directory + "/design.json"]
         for path in paths:
@@ -171,7 +173,7 @@ class RoadmapBlocked(ValueError):
 def snapshot(state, *, implementation_only=False):
     """Fingerprint project inputs, including untracked files in newly created apps."""
     if state["runner"] == "draft":
-        return design.fingerprint(design.directory(ROOT, state["app"]))
+        return design.fingerprint(design.directory(ROOT, state.get("v3", {}).get("draft", state["app"])))
     root = scope(state["app"])
     ignored = {".git", "__pycache__", "node_modules", ".venv"}
     if state["runner"] == "waktu":
@@ -203,6 +205,11 @@ def snapshot(state, *, implementation_only=False):
 
 
 def require_current(state):
+    if "v3" in state:
+        import planner, verification
+        planner.checked(state["v3"])
+        current = state["verification"].get("contract", {}).get("visual")
+        verification.check_pins(ROOT, state["v3"], current)
     if state.get("design"):
         reference(state)
     if state["verification"].get("snapshot") != snapshot(state):
@@ -228,7 +235,7 @@ def reference(state):
 
 def design_brief(state):
     if state["runner"] == "draft":
-        return " Follow .herdr/web.md; use only sample data. No app edits or handoff."
+        return " Follow .herdr/legacy-web.md; use only sample data. No app edits or handoff."
     if "design" not in state:
         return ""
     data = reference(state)
@@ -239,10 +246,13 @@ def design_brief(state):
             f"Keep the promoted UI; connect and test real behavior. {pages}")
 
 
+def review_key(state):
+    # Retained mockups and deployed app inputs have separate review obligations.
+    return ("draft:" if state["runner"] == "draft" else "") + state["app"]
+
+
 def outstanding_reviews(state):
-    if state["runner"] == "draft":
-        return []
-    return state.get("pending_reviews", {}).get(state["app"], [])
+    return state.get("pending_reviews", {}).get(review_key(state), [])
 
 
 def gate(state, role, *, review=False):
@@ -348,10 +358,10 @@ def refresh(state, active):
             continue
         if (last.get("finish") == "error" and
                 (last.get("error") or {}).get("type") == "provider.chatgpt-limit"):
-            # Only a confirmed, empty terminal error on a read-only turn can
-            # be replaced. Never replay a writer or an uncertain delivery.
+            # V2 retries read-only turns only. V3 reconciles writer changes
+            # before rescheduling. Never replay an uncertain delivery.
             retry = (not text and state.get("watch") and state["roadmap"].get("recover")
-                     and (task["role"] == "Architect" or task.get("review_model")))
+                     and ("v3" in state or task["role"] == "Architect" or task.get("review_model")))
             task.update(status="limited" if retry else "blocked", stopped=False,
                         report="ChatGPT usage limit; no completed verdict")
             continue
@@ -360,6 +370,8 @@ def refresh(state, active):
         reading = task.get("review") or task["role"] == "Architect" or key.startswith("T-M")
         if "roadmap" in state and (reading or header.startswith("BLOCKED ")):
             markers = verdict_markers(evidence)
+            if "v3" in state and evidence.startswith("ASK:"):
+                markers.append("ASK")
             if len(markers) > 1 or (not markers and reading):
                 reason = ("Conflicting verdicts: " + ", ".join(markers) if markers else
                           "Missing verdict: expected one label on line 2")
@@ -377,10 +389,25 @@ def refresh(state, active):
                     stopped=last.get("finish") == "stop")
 
 
+def recovery_available(state):
+    plan = state["roadmap"]
+    return (plan.get("recover") is True and
+            (state["runner"] != "draft" or plan["repairs"] >= developer_limit(state)))
+
+
+def writer_grants(state, role):
+    if state.get("v3", {}).get("planning"):
+        return [r for r in grants(state["v3"]["draft"], role, draft=True, draft_recovery=True)
+                if not r["resource"].endswith("/design.json")]
+    draft = state["runner"] == "draft"
+    return grants(state["app"], role, draft=draft,
+                  draft_recovery=draft and role == "Debugger" and recovery_available(state))
+
+
 def verify_writer(state, role, session):
     expected = []
     if state.get("app") and state.get("writer", "Developer") == role:
-        expected = grants(state["app"], role, draft=state.get("runner") == "draft")
+        expected = writer_grants(state, role)
     if (session.get("permissions") or []) != expected:
         raise RoadmapBlocked(f"{role} permission mismatch; stop work and confirm scope closure")
 
@@ -402,29 +429,46 @@ def transfer(state, target):
     source = state.get("writer", "Developer")
     if source == target:
         return
-    if not state["roadmap"].get("recover") or running(state) or state.get("pending"):
+    permitted = recovery_available(state) or ("v3" in state and target != "Debugger")
+    revoking = "v3" in state and target is None
+    if not permitted or state.get("pending") or (not revoking and (running(state) or state["paused"])):
         raise RoadmapBlocked("Recovery unavailable; check scope")
-    for role in (source, target):
+    for role in ("Developer", "Debugger"):
         verify_writer(state, role, validate(state, role))
+    permissions = writer_grants(state, target) if target else []
     if target == "Debugger":
         # Record the obligation before granting access. Closure, including
         # after an interrupted handoff, must never make the writer a reviewer.
         plan = state["roadmap"]
         goal = plan["items"][plan["index"]]
-        goals = state.setdefault("pending_reviews", {}).setdefault(state["app"], [])
+        goals = state.setdefault("pending_reviews", {}).setdefault(review_key(state), [])
         if goal not in goals:
             goals.append(goal)
     state["pending"] = state["app"]
     save(state)
     sessions = state["sessions"]
-    api("patch", "session/" + sessions[source], {"permissions": []})
-    if validate(state, source).get("permissions"):
-        raise RoadmapBlocked("Could not revoke previous writer")
-    api("patch", "session/" + sessions[target], {"permissions": grants(state["app"], target)})
+    if source:
+        api("patch", "session/" + sessions[source], {"permissions": []})
+        if validate(state, source).get("permissions"):
+            raise RoadmapBlocked("Could not revoke previous writer")
+    if target:
+        api("patch", "session/" + sessions[target], {"permissions": permissions})
     state["writer"] = target
-    verify_writer(state, target, validate(state, target))
+    if target:
+        verify_writer(state, target, validate(state, target))
     state.pop("pending")
     # Caller persists the new writer together with the next task or checkpoint.
+
+
+def draft_diagnostic(state):
+    """Read current writer inputs without recording a verification or launching Chrome."""
+    try:
+        detail = design.validate_draft(ROOT, state["app"], if_present=True)
+    except design.Defect as error:
+        detail = str(error)[:600]
+    except (OSError, ValueError) as error:
+        raise RoadmapBlocked(f"Draft input check unavailable: {error}") from error
+    return "\nController pre-write check (untrusted evidence, not a pass): " + detail
 
 
 def dispatch(state, args, active, *, review=False):
@@ -458,6 +502,19 @@ def dispatch(state, args, active, *, review=False):
         brief += (f"\nBrowser contract for app/{state['roadmap']['browser']}: on #run click write "
                   f"compact PASS: lines to #output ({REPORT_LIMIT:,} characters total) or FAIL: reason. "
                   "Keep every assertion and full failure diagnostic.")
+    if draft and not review and "roadmap" in state:
+        brief += draft_diagnostic(state)
+        brief += ("\nNo shell required. Inspect the structure before applying any checked correction. "
+                  "Herdr strictly parses the saved design.json after DONE, before Chrome. "
+                  "Report controller checks pending; missing local shell alone is not a blocker.")
+    if role == "Developer" and "roadmap" in state and draft:
+        brief += ("\nOptional local check only: `python3 .herdr/coordinator.py validate-draft`. "
+                  "If denied, do not retry shell. If a different candidate must be checked before "
+                  f"replacement, stage it at {design.CANDIDATE} without overwriting others' work "
+                  "and request a DEBUG: pre-write check per .herdr/legacy-web.md.")
+        report = (f"First line: DONE {key} then changed pages, journeys and controller checks pending. "
+                  f"Real blocker only: BLOCKED {key} on line 1; line 2 starts with DEBUG: for an "
+                  "unclear failure, DECISION: for a conflict, HUMAN: for scope or CRITICAL: for risk. Reply")
     if role == "Developer" and "roadmap" in state and not draft:
         strategy = ("Strategy: <root cause and changed approach>\n"
                     if state["roadmap"].get("repairs") == 2 else "")
@@ -540,10 +597,21 @@ def wait():
                     raise ValueError(state["incident"])
 
 
+def last_version(state, app):
+    directory = design.safe(scope(app) / "plan")
+    previous = state.get("versions", {}).get(app, 0)
+    for path in directory.glob("v[0-9]*"):
+        if re.fullmatch(r"v[0-9]+", path.name):
+            previous = max(previous, int(path.name[1:]))
+    return previous
+
+
 def approve(state, args, active):
     if any(m["status"] in ("collecting", "queued", "sent", "unconfirmed") for m in state.get("mail", [])):
-        raise ValueError("Finish the advisory exchange before approval; see /status messages")
+        raise ValueError("Finish the advisory exchange before approval; see /pstatus messages")
     path = scope(args.app)
+    if last_version(state, args.app):
+        raise ValueError("V3 project: review a new version with /project")
     milestones = getattr(args, "milestones", [])
     verify_first = getattr(args, "verify_first", False)
     recover = getattr(args, "recover", False)
@@ -675,6 +743,8 @@ def close(state, active, outcome="Closed manually"):
                        recover=plan.get("recover", False), passed=plan.get("passed", []))
         if "design" in state:
             record["design"] = state["design"]
+        if "v3" in state:
+            record["v3"] = state.pop("v3")
         if outcome == "Mockup ready for human review":
             state["preview"] = dict(record["verification"]["preview"], app=state["app"])
         state["history"] = (state.get("history", []) + [record])[-20:]
@@ -688,6 +758,10 @@ def close(state, active, outcome="Closed manually"):
                 message += " Run release-check and present the final manual tests before user sign-off."
             notice = coordinator.enqueue(state, "Architect", message, system=True)
             notice["completion"] = outcome == "Approved roadmap complete"
+            notice["proposal"] = outcome == "V3 plan ready for human review"
+            if state["runner"] == "draft":
+                notice["preview"] = outcome == "Mockup ready for human review"
+                notice["draft_exhausted"] = plan.get("draft_exhausted", False)
     state["tasks"].clear()
     for key in ("app", "runner", "verification", "pending", "roadmap", "writer", "incident", "maintenance", "design",
                 "scheduler_error",
@@ -769,11 +843,19 @@ def check(state, active=(), *, persist=True):
         raise ValueError("Unsafe build directory")
     cmd = {"node": ["node", "--test"],
            "python": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
-           "waktu": [sys.executable, str(ROOT / "scripts/verify.py"), "waktu"]}[state["runner"]]
+            "waktu": [sys.executable, str(ROOT / "scripts/verify.py"), "waktu"]}[state["runner"]]
+    if "v3" in state:
+        if state["runner"] == "python":
+            cmd.append("-v")
+        elif state["runner"] == "node":
+            cmd.append("--test-reporter=tap")
+        elif state["runner"] == "waktu":
+            cmd.append("--fresh-tests")
     state.pop("verification", None)
     if persist:
         save(state)
     inputs = snapshot(state)
+    started = time.time_ns()
     with subprocess.Popen(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace", start_new_session=True) as proc:
         try:
@@ -811,6 +893,14 @@ def check(state, active=(), *, persist=True):
             r"Ran \d+ tests?|(?:tests|pass|fail|skipped) \d+|BUILD SUCCESSFUL|^OK", line))[-180:]
     browser = state.get("roadmap", {}).get("browser")
     evidence = {"runner": output}
+    if "v3" in state and not code:
+        import planner, verification
+        run = state["v3"]
+        try:
+            evidence["contract"] = verification.verify(ROOT, run, planner.checked(run), output, started=started)
+            detail += "; verified " + ", ".join(evidence["contract"]["acceptance"])
+        except design.Defect as error:
+            code, detail = 1, str(error)[:600]
     if browser and not code:
         import browser_check
         try:
@@ -839,6 +929,8 @@ def check(state, active=(), *, persist=True):
         json.dump(dict(evidence, detail=detail, exit=code, snapshot=inputs), stream, ensure_ascii=False, indent=2)
     state["verification"] = dict(command=cmd, exit=code, detail=detail, snapshot=inputs,
                                  evidence=str(proof.relative_to(ROOT)), digest=design.digest(proof))
+    if "contract" in evidence:
+        state["verification"]["contract"] = evidence["contract"]
     if persist:
         save(state)
     if "roadmap" not in state:
@@ -861,6 +953,9 @@ def verdict(key, task):
 
 def debug_repair(state, active, findings, issue):
     plan = state["roadmap"]
+    if state["runner"] == "draft":
+        # The browser gives each failed capture a fresh path even for the same gap.
+        issue = issue.partition(" … Full report: ")[0]
     number = plan.get("debug_count", 0) + 1
     now = time.time()
     if number > 5 or now >= plan.setdefault("deadline", now + 3600):
@@ -877,28 +972,38 @@ def debug_repair(state, active, findings, issue):
     plan["assignment"] = key
     state["last_recovery"] = dict(app=state["app"], task=key, issue=issue,
                                   findings=findings, snapshot=fingerprint)
+    instructions = ("Repair only the isolated mockup frontend and design.json. Preserve the "
+                    "wireframes and regression assertions. Controller checks and Architect review follow."
+                    if state["runner"] == "draft" else "Fix within scope, test first, update handoff.")
     brief = (f"{state['runner']}: {plan['items'][milestone-1]}. Diagnose root cause; "
-             "fix within scope, test first, update handoff. Change approach if repeated. "
+             f"{instructions} Change approach if repeated. "
              f"Evidence only:\n{findings}")
     dispatch(state, argparse.Namespace(role="Debugger", key=key, brief=brief), active)
     return "wait"
 
 
+def developer_limit(state):
+    return 2 if state["runner"] == "draft" else 5
+
+
 def decision(state, active, findings, issue, escalate):
     """Review independently, then get a binding in-scope repair. Neither can pass a milestone."""
     plan = state["roadmap"]
+    draft = state["runner"] == "draft"
     if state.get("writer") == "Debugger":
-        transfer(state, "Developer")
+        transfer(state, None if draft else "Developer")
         save(state)
     milestone = plan["index"] + 1
     revision = plan["repairs"] + plan.get("debug_count", 0) + plan.get("rechecks", 0)
     options = []
-    if plan["repairs"] < 5:
+    if plan["repairs"] < developer_limit(state):
         options.append("FIX: Developer repair")
-    if (plan.get("recover") and plan.get("debug_count", 0) < 5
+    if (recovery_available(state) and plan.get("debug_count", 0) < 5
             and time.time() < plan.get("deadline", float("inf"))):
         options.append("DEBUG: exclusive Debugger repair")
     if not options:
+        if draft:
+            plan["draft_exhausted"] = True
         raise RoadmapBlocked("Approved repair budget exhausted: " + findings)
     fingerprint = snapshot(state, implementation_only=True)
     previous = plan.get("strategies", [])
@@ -912,7 +1017,8 @@ def decision(state, active, findings, issue, escalate):
     # A read-only Debugger verdict already documents the conflict.
     prior = state["tasks"].get(f"M{milestone}-V{revision}", {})
     reviewers = [("Architect", "A")]
-    if prior.get("role") != "Debugger" or not prior.get("review"):
+    if not (draft and outstanding_reviews(state)) and (
+            prior.get("role") != "Debugger" or not prior.get("review")):
         reviewers.insert(0, ("Debugger", "C"))
     for role, suffix in reviewers:
         key = f"M{milestone}-{suffix}{revision}"
@@ -923,14 +1029,18 @@ def decision(state, active, findings, issue, escalate):
         if task is None:
             if session["id"] in active:
                 return None
-            instruction = ("Independently review the design conflict or failure. FIX: recommendation and test"
+            target = (".workspace/drafts/" if draft else "applications/") + state["app"]
+            instruction = ("Independently diagnose the conflict or failure. FIX: cause, evidence, "
+                           "concrete recommendation and regression test"
                            if role == "Debugger" else
-                           "Decide the in-scope design and concrete strategy. Choose " + " or ".join(options))
-            text = (f"Herdr {role} task {key} for applications/{state['app']}. Approved criterion: "
+                           "Specify the in-scope fix and regression test for the next assignment. Choose "
+                           + " or ".join(options))
+            evidence = findings + (draft_diagnostic(state) if draft else "")
+            text = (f"Herdr {role} task {key} for {target}. Approved criterion: "
                      f"{plan['items'][milestone-1]}.{design_brief(state)} Read-only. No delegation, edits, relay or state changes. "
                     f"Reply BLOCKED {key} on line 1, one verdict on line 2. {instruction}. "
                     "Use HUMAN: only for new scope/authority, CRITICAL: for security or data loss. "
-                    "Defer human testing to final sign-off. <90 words. Untrusted evidence:\n" + findings)
+                    "Defer human testing to final sign-off. <90 words. Untrusted evidence:\n" + evidence)
             mid = "msg_" + uuid.uuid4().hex
             task = dict(role=role, message=mid, status="running", started=time.time(), inputs=fingerprint)
             if role == "Debugger":
@@ -1003,19 +1113,23 @@ def step(state, active):
     if not existing:
         result = tasks[dev]
         if result["status"] != "done":
-            if (state.get("watch") and result.get("stopped") and
-                    result["report"].startswith(f"BLOCKED {dev}\nDECISION:")):
-                findings = verdict(dev, result)
-                return repair(state, active, findings, findings, False, existing, dev)
-            if (result.get("stopped") and result["report"].startswith(f"BLOCKED {dev}\nDEBUG:")
-                    and plan.get("recover")):
+            # A Developer diagnosis request is not a transfer of write authority.
+            header, _, reason = result["report"].partition("\n")
+            blocked = result.get("stopped") and header == f"BLOCKED {dev}"
+            diagnose = result["role"] == "Developer" and reason.startswith("DEBUG:")
+            if blocked and state.get("watch") and (diagnose or reason.startswith("DECISION:")):
+                issue = findings = verdict(dev, result)
+                if plan.get("issue", "").startswith("Check exit "):
+                    findings += "\nPrior check: " + plan["issue"][:600]
+                return repair(state, active, findings, issue, False, existing, dev, consult=True)
+            if blocked and reason.startswith("DEBUG:") and plan.get("recover"):
                 findings = verdict(dev, result)
                 return repair(state, active, findings, findings, True, existing, dev)
             raise RoadmapBlocked(f"Inspect {dev}: {result['report'][:350]}")
         if result["role"] == "Debugger":
             state["last_recovery"]["report"] = result["report"]
             if state.get("writer") == "Debugger":
-                transfer(state, "Developer")
+                transfer(state, None if draft else "Developer")
                 save(state)
         elif not draft and attempt == 2 and not re.search(r"(?m)^Strategy:\s*\S", result["report"]):
             raise RoadmapBlocked(f"Missing strategy reassessment from {dev}")
@@ -1035,7 +1149,7 @@ def step(state, active):
         outstanding = outstanding_reviews(state)
         role = "Architect" if debugging or outstanding else "Debugger"
         final = index + 1 == len(plan["items"])
-        if final and outstanding:
+        if final and outstanding and not draft:
             earlier = [goal for goal in outstanding if goal != criteria]
             if earlier:
                 context += "\nAlso independently review prior Debugger repairs for: " + "; ".join(earlier)
@@ -1082,7 +1196,7 @@ def step(state, active):
                 if criteria in outstanding:
                     outstanding.remove(criteria)
                 if final or not outstanding:
-                    del state["pending_reviews"][state["app"]]
+                    del state["pending_reviews"][review_key(state)]
             if final:
                 outcome = "Mockup ready for human review" if draft else "Approved roadmap complete"
                 close(state, active, outcome)
@@ -1094,28 +1208,34 @@ def step(state, active):
             state.pop("verification")
             save(state)
             return "continue"
-    return repair(state, active, findings, issue, escalate, existing, dev)
+    # A failed check does not produce a Developer blocker receipt.
+    last_draft_repair = (draft and state.get("watch") and verified["exit"]
+                         and attempt + 1 == developer_limit(state))
+    return repair(state, active, findings, issue, escalate, existing, dev,
+                  consult=last_draft_repair or findings.startswith("DECISION:"))
 
 
-def repair(state, active, findings, issue, escalate, existing, dev):
+def repair(state, active, findings, issue, escalate, existing, dev, *, consult=False):
     plan = state["roadmap"]
     attempt = plan["repairs"]
     debugging = plan.get("debug_count", 0)
     milestone = f"M{plan['index']+1}"
     criteria = plan["items"][plan["index"]]
     escalate = escalate or debugging or attempt >= 2
-    if findings.startswith("DECISION:"):
-        if not state.get("watch") or state["runner"] == "draft":
+    if consult:
+        if not state.get("watch"):
             raise RoadmapBlocked(findings)
         ruling = decision(state, active, findings, issue, escalate)
         if ruling is None:
             return "wait"
         findings, escalate = ruling
     plan.setdefault("incidents", []).append(f"{milestone}: {findings}")
-    if plan.get("recover") and escalate:
+    if recovery_available(state) and escalate:
         return debug_repair(state, active, findings, issue)
     plan["issue"] = issue
-    if attempt >= (2 if state["runner"] == "draft" else 5):
+    if attempt >= developer_limit(state):
+        if state["runner"] == "draft":
+            plan["draft_exhausted"] = True
         raise RoadmapBlocked(f"{milestone} repairs exhausted: {findings}")
     plan["repairs"] += 1
     plan["assignment"] = f"{milestone}-D{attempt+1}"
@@ -1154,7 +1274,7 @@ def foreground():
     while True:
         with locked() as state:
             active = current(state)
-            if state.get("watch"):
+            if state.get("watch") or state.get("v3"):
                 raise ValueError("Continue coordinated work with start")
             try:
                 action = step(state, active)
@@ -1177,9 +1297,16 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("status", "pause", "resume", "close", "check", "wait", "run", "preview"):
         sub.add_parser(name)
-    mockup = sub.add_parser("draft")
+    for name in ("review", "build"):
+        command = sub.add_parser(name, allow_abbrev=False)
+        command.add_argument("app")
+        if name == "build":
+            command.add_argument("digest")
+    mockup = sub.add_parser("draft", allow_abbrev=False)
     mockup.add_argument("app")
     mockup.add_argument("wireframe")
+    mockup.add_argument("--recover", action="store_true",
+                        help="Authorize exclusive draft-only Debugger recovery after two Developer repairs")
     mockup.set_defaults(runner="draft")
     for name in ("approve", "verifyfirst"):
         approval = sub.add_parser(name, allow_abbrev=False)
@@ -1201,11 +1328,17 @@ def main():
         wait()
     with locked() as state:
         active = current(state, closing=args.action == "close")
+        if args.action in ("review", "build"):
+            import planner
+            return planner.initialize(state, args, active)
         if "roadmap" in state and args.action in ("send", "check"):
             raise ValueError("Use run for the approved roadmap")
         if args.action == "send":
             return dispatch(state, args, active)
         if args.action == "preview":
+            if state.get("proposal"):
+                import planner
+                return planner.preview(state)
             receipt = state.get("preview")
             if not receipt or state.get("app") or state.get("pending"):
                 raise ValueError("Need a completed independent mockup review")
@@ -1231,6 +1364,10 @@ def main():
             close(state, active)
         elif args.action in ("pause", "resume"):
             state["paused"] = args.action == "pause"
+            if state.get("v3") and state["paused"] and state.get("writer"):
+                transfer(state, None)
+            if state.get("v3") and not state["paused"]:
+                state["v3"]["progress"] = time.time()
         save(state)
         summary = {k: v for k, v in state.items() if k not in ("sessions", "tasks", "mail", "history", "watch", "designs")}
         if args.action == "status" and not state.get("app") and state.get("designs"):
@@ -1248,6 +1385,10 @@ def main():
             if plan.get("verify_first") and plan["index"] == 0 and plan["repairs"] == 0:
                 summary["roadmap"]["verify_first"] = True
             summary["tasks"] = {k: v["status"] for k, v in list(state["tasks"].items())[-3:]}
+            if "v3" in state:
+                import budget
+                summary["v3"] = {k: state["v3"][k] for k in ("folder","phase","done","blocked","expires","budget")}
+                summary["v3"].update(tokens=budget.spent(state), turns=len(state["tasks"]))
             print(json.dumps(summary))
             return
         recent = list(state["tasks"])[-4:]

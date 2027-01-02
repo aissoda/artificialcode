@@ -59,6 +59,9 @@ class Workspace(unittest.TestCase):
         self.cli("verify", "waktu", code=7)
         self.assertEqual((app / "args").read_text().strip(),
                          "testDebugUnitTest lintDebug assembleDebug")
+        self.cli("verify", "waktu", "--fresh-tests", code=7)
+        self.assertEqual((app / "args").read_text().strip(),
+                         "testDebugUnitTest --rerun lintDebug assembleDebug")
 
     def test_reconcile(self):
         sys.path.insert(0, str(ROOT / ".herdr"))
@@ -84,8 +87,12 @@ class Workspace(unittest.TestCase):
         for role in ("architect", "expert", "developer"):
             rules = data["agents"][role]["permissions"]
             self.assertEqual(rules[0], dict(action="*", resource="*", effect="deny"))
-            self.assertFalse(any(r["action"] in ("shell", "edit", "subagent")
-                                 and r["effect"] != "deny" for r in rules))
+            exceptions = [r for r in rules if r["action"] in ("shell", "edit", "subagent")
+                          and r["effect"] != "deny"]
+            self.assertCountEqual(exceptions, [
+                dict(action="shell", resource="python3 .herdr/coordinator.py " + action, effect="allow")
+                for action in ("relay", "messages", "validate-draft")
+            ] if role == "developer" else [])
 
     def test_extra_opencode_tab_allowed_with_all_roles(self):
         sys.path.insert(0, str(ROOT / ".herdr"))

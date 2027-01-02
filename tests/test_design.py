@@ -67,6 +67,23 @@ class WebDesign(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.d.fingerprint(self.draft)
 
+    def test_manifest_error_points_to_redundant_page_closure_without_rewriting(self):
+        path = self.draft / "design.json"
+        original = path.read_text()
+        broken = original.replace('}]}]}, {"id": "P02"', '}]}]}\n     }, {"id": "P02"')
+        self.assertNotEqual(broken, original)
+        path.write_text(broken)
+        with self.assertRaises(self.d.Defect) as failure:
+            self.d.read(self.draft)
+        self.assertIn("line 2 column 6", str(failure.exception))
+        self.assertIn("Removing '}' at line 1", str(failure.exception))
+        self.assertIn("parses", str(failure.exception))
+        self.assertEqual(path.read_text(), broken)
+        path.write_text(broken + "}")
+        with self.assertRaises(self.d.Defect) as failure:
+            self.d.read(self.draft)
+        self.assertNotIn("Removing", str(failure.exception))
+
     @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
     def test_approved_source_pdf_and_actual_browser_failures(self):
         d = self.d
@@ -192,6 +209,43 @@ class WebDesign(unittest.TestCase):
                       <button id=hide onclick="ready.hidden=true;end.hidden=false">Close</button>
                     </section>
                     <section hidden id=end>{control if position == 'after' else ''}</section>""", steps)
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_missing_journeys_report_siblings_and_widths_together(self):
+        path = self.draft / "frontend/index.html"
+        path.write_text(path.read_text() + """
+            <button id="role-lecturer">Lecturer</button>
+            <button id="role-student">Student</button>""")
+        manifest = self.draft / "design.json"
+        data = json.loads(manifest.read_text())
+        data["pages"][0]["flows"].append(dict(name="Phone lecturer", widths=[375],
+            steps=[{"click": "#role-lecturer"}, {"visible": "#role-student"}]))
+        manifest.write_text(json.dumps(data))
+        with self.assertRaises(self.d.Defect) as failed:
+            self.d.preflight(self.root, "demo", "Both roles")
+        message = str(failed.exception)
+        for width in (375, 768, 1440):
+            self.assertIn(f"role-student on index.html at {width}px", message)
+        for width in (768, 1440):
+            self.assertIn(f"role-lecturer on index.html at {width}px", message)
+        self.assertNotIn("role-lecturer on index.html at 375px", message)
+        self.assertNotIn("Start on index.html", message)
+
+    @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
+    def test_long_journey_failure_keeps_full_local_list_in_failed_capture(self):
+        path = self.draft / "frontend/index.html"
+        path.write_text(path.read_text() + "".join(
+            f'<button id="control-{i}">Action</button>' for i in range(30)))
+        with self.assertRaises(self.d.Defect) as failed:
+            self.d.preflight(self.root, "demo", "All actions")
+        message = str(failed.exception)
+        self.assertLessEqual(len(message), 600)
+        self.assertIn("control-0 on index.html at 375px", message)
+        self.assertIn(".workspace/previews/demo/", message)
+        report = self.root / message.split("Full report: ")[-1]
+        self.assertEqual(report.name, "failure.txt")
+        self.assertIn("control-29 on index.html at 1440px", report.read_text())
+        self.assertFalse((report.parent / "design-manifest.json").exists())
 
     @unittest.skipUnless(browser_check.chrome() and shutil.which("node"), "Needs local Chrome and Node")
     def test_exercise_revealed_controls_and_select_value(self):

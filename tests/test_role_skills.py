@@ -45,34 +45,39 @@ class RoleSkills(unittest.TestCase):
 
     def test_only_four_commands_and_no_shell_interpolation_or_agent_switch(self):
         commands = {p.stem: p.read_text() for p in (OC / "commands").glob("*.md")}
-        self.assertEqual(set(commands), {"project", "status", "control", "fix"})
+        self.assertEqual(set(commands), {"project", "pstatus", "control", "fix"})
         for value in commands.values():
             self.assertIn("$ARGUMENTS", value)
             self.assertNotIn("!`", value)
             self.assertNotRegex(value, r"(?m)^(?:agent|model|subtask):")
-        for token in ("wireframe", "preview", "approval"):
+        for token in ("blueprint", "preview", "approval"):
             self.assertIn(token, commands["project"].lower())
         for token in ("pause", "resume", "close"):
             self.assertIn(token, commands["control"])
         self.assertIn("Debugger", commands["fix"])
         self.assertIn("read-only", commands["fix"])
-        self.assertIn("skills", commands["status"])
+        self.assertIn("skills", commands["pstatus"])
 
     def test_approval_is_separate_from_preview_and_workers_have_no_direct_grants(self):
         for role in ROLES:
             rules = AGENTS[ROLES[role]["agent"]]["permissions"]
             allowed = {r["resource"]: r["effect"] for r in rules if r["action"] == "shell"}
-            self.assertFalse(any(r["action"] in ("edit", "subagent") and r["effect"] == "allow"
-                                 for r in rules))
-            for action in ("approve *", "draft *", "verifyfirst *", "preview"):
+            direct = [r for r in rules if r["action"] in ("edit", "subagent") and r["effect"] == "allow"]
+            self.assertEqual(direct, [dict(action="edit", resource=".workspace/proposals/*.json",
+                                           effect="allow")] if role == "Architect" else [])
+            for action in ("approve *", "draft *", "verifyfirst *", "preview", "review *", "build *"):
                 expected = ("allow" if action == "preview" else "ask") if role == "Architect" else None
                 self.assertEqual(allowed.get("python3 .herdr/orchestrator.py " + action), expected)
             if role == "Developer":
-                self.assertFalse(allowed)
+                self.assertEqual(allowed, {
+                    "python3 .herdr/coordinator.py relay": "allow",
+                    "python3 .herdr/coordinator.py messages": "allow",
+                    "python3 .herdr/coordinator.py validate-draft": "allow",
+                })
         doc = (ROOT / ".herdr/web.md").read_text()
         import sys
         sys.path.insert(0, str(ROOT / ".herdr"))
         self.addCleanup(sys.path.pop, 0)
-        import design
+        import specifications
         example = json.loads(re.search(r"```json\n(.+?)\n```", doc, re.S)[1])
-        self.assertTrue(design.validate(example))
+        self.assertTrue(specifications.validate(example))

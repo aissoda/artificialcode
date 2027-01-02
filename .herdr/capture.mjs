@@ -211,6 +211,31 @@ async function settle() {
   return Math.max(document.documentElement.scrollHeight, innerHeight);
 }
 
+// Decode both PNGs in a fresh, empty tab, independent of the tested page.
+async function comparePixels({before, after, critical}) {
+  async function decode(data) {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width; canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img,0,0);
+    return ctx.getImageData(0,0,img.width,img.height);
+  }
+  const a = await decode(before), b = await decode(after);
+  if (a.width !== b.width || a.height !== b.height) return false;
+  let changed = 0;
+  for (let i=0;i<a.data.length;i+=4) {
+    const delta = Math.max(...[0,1,2,3].map(k => Math.abs(a.data[i+k]-b.data[i+k])));
+    if (!delta) continue;
+    const x = (i/4)%a.width, y = Math.floor(i/4/a.width);
+    if (critical.some(([l,t,w,h]) => x>=l && x<l+w && y>=t && y<t+h)) return false;
+    if (delta>8 && ++changed > a.width*a.height*0.0001) return false;
+  }
+  return true;
+}
+
 async function inspect(page, width) {
   const result = {id:page.id, width, states:[]};
   const flows = page.flows.filter(f => !f.widths || f.widths.includes(width));
@@ -224,6 +249,18 @@ async function inspect(page, width) {
       style.textContent = '* {caret-color:transparent!important}'; document.head.append(style); });
     if (flow) for (const step of flow.steps) await interact(call,evaluate,step,width);
     const height = await evaluate(settle);
+    if (job.tokens) await evaluate(tokens => {
+      const style = getComputedStyle(document.documentElement);
+      for (const [key,value] of Object.entries(tokens))
+        if (style.getPropertyValue(key).trim() !== value.trim()) throw Error(`Design token mismatch: ${key}`);
+      for (const el of document.querySelectorAll('button,input:not([type=hidden]),select,textarea,a[href]')) {
+        if (!el.checkVisibility()) continue;
+        if (!(el.innerText?.trim() || el.labels?.length || el.getAttribute('aria-label') ||
+              el.getAttribute('aria-labelledby') || el.querySelector('img[alt]') ||
+              (['submit','button','reset'].includes(el.type) && el.value)))
+          throw Error(`Missing accessible label: ${el.id || el.tagName}`);
+      }
+    },job.tokens);
     await observe(evaluate, width);
     if (height > 16000) throw new Defect('Split pages taller than 16000px');
     if (!flow) {
@@ -244,6 +281,15 @@ async function inspect(page, width) {
     writeFileSync(join(job.target,file),png);
     result.states.push({name:flow?.name || 'initial',file,sha256:createHash('sha256').update(png).digest('hex')});
     await close();
+    const prior = job.baselines?.[file];
+    if (prior && prior.sha256 !== result.states.at(-1).sha256) {
+      const blank = await tab();
+      const same = await blank.evaluate(comparePixels, {
+        before: readFileSync(prior.path).toString('base64'), after:data, critical: prior.critical
+      });
+      await blank.close();
+      if (!same) throw new Defect(`visual mismatch: ${file}`);
+    }
   }
   return result;
 }
@@ -258,8 +304,11 @@ async function capture() {
       throw e;
     }
   }
+  // Only compare after every flow: a later journey may use an earlier control.
+  const missing = [];
   for (const [key,label] of offered)
-    if (!exercised.has(key)) return {failure:`Missing journey for ${label}`};
+    if (!exercised.has(key)) missing.push(label);
+  if (!job.sample && missing.length) return {failure:`Missing journey for ${missing.join('; ')}`};
   return {browser,pages};
 }
 try {

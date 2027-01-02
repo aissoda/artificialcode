@@ -50,8 +50,12 @@ def control(action, target=None, *, watch=False):
         debug = team.validate(state, "Debugger")
         if action == "pause":
             state["paused"] = True
+            if state.get("v3") and state.get("writer"):
+                team.transfer(state, None)
             team.save(state)
             return
+        if state.get("v3"):
+            raise ValueError("Use /control resume in Architect for an approved V3 checkpoint")
         active = team.api("get", "session/active")
         team.refresh(state, active)
         team.save(state)
@@ -84,7 +88,7 @@ def control(action, target=None, *, watch=False):
             state["pending"] = state["app"]
             team.save(state)
             team.api("patch", "session/" + developer["id"],
-                     {"permissions": team.grants(state["app"], "Developer")})
+                     {"permissions": team.writer_grants(state, "Developer")})
             developer = team.validate(state, "Developer")
             state.pop("pending")
         team.verify_writer(state, "Developer", developer)

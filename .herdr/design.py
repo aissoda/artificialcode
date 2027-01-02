@@ -18,6 +18,7 @@ from pathlib import Path
 import browser_check
 
 WIDTHS = [375, 768, 1440]
+CANDIDATE = "frontend/herdr-candidate.json"
 ASSETS = {".html", ".css", ".js", ".mjs", ".json", ".png", ".webp", ".jpeg", ".jpg",
           ".gif", ".woff", ".woff2", ".svg", ".ico", ".avif", ".ttf", ".webmanifest"}
 
@@ -161,20 +162,75 @@ def browser(root, **request):
         return report
 
 
-def capture(root, site, pages, target, *, deferred=()):
+def check_pages(site, pages):
     for page in pages:
         path = safe(site / re.split("[?#]", page["path"])[0])
         if not path.is_file():
             raise Defect("Missing page " + page["path"])
+
+
+def capture(root, site, pages, target, *, deferred=(), **options):
+    check_pages(site, pages)
     with serving(site) as url:
-        return browser(root, url=url, pages=pages, widths=WIDTHS, target=str(target), deferred=deferred)
+        try:
+            return browser(root, url=url, pages=pages, widths=WIDTHS, target=str(target), deferred=deferred,
+                           **options)
+        except Defect as error:
+            # The repair brief is bounded. Keep every missing control in the
+            # controller's capture directory, outside the served frontend.
+            detail = str(error)
+            if len(detail) <= 600:
+                raise
+            report = target / "failure.txt"
+            with report.open("x", encoding="utf-8") as stream:
+                stream.write(detail)
+            suffix = f" … Full report: {report.relative_to(root)}"
+            raise Defect(detail[:600-len(suffix)] + suffix) from error
 
 
-def read(folder):
+def reject_constant(_):
+    raise Defect("Invalid JSON: NaN and Infinity are not JSON numbers")
+
+
+def delimiter_hint(error):
+    """Check a nearby stray delimiter in memory. Never repair the writer's file."""
+    source = error.doc
+    previous = len(source[:error.pos].rstrip()) - 1
+    for pos in (previous, error.pos):
+        if not 0 <= pos < len(source) or source[pos] not in ",}]":
+            continue
+        try:
+            json.loads(source[:pos] + source[pos + 1:], parse_constant=reject_constant)
+        except ValueError:
+            continue
+        line = source.count("\n", 0, pos) + 1
+        column = pos - source.rfind("\n", 0, pos)
+        return (f". Removing {source[pos]!r} at line {line} column {column} parses the whole "
+                "manifest in memory. Confirm structure before editing; Chrome has not run.")
+    return ""
+
+
+def read(folder, *, candidate=False):
+    name = CANDIDATE if candidate else "design.json"
     try:
-        return validate(json.loads((folder / "design.json").read_text()))
-    except (KeyError, TypeError, FileNotFoundError, json.JSONDecodeError) as error:
-        raise Defect(f"Invalid or missing design.json: {error}") from error
+        return validate(json.loads((folder / name).read_text(), parse_constant=reject_constant))
+    except json.JSONDecodeError as error:
+        raise Defect(f"Invalid or missing {name}: {error}{delimiter_hint(error)}") from error
+    except (KeyError, TypeError, FileNotFoundError) as error:
+        raise Defect(f"Invalid or missing {name}: {error}") from error
+
+
+def validate_draft(root, app, *, if_present=False):
+    """Read only the fixed candidate or saved manifest; never launch the browser."""
+    folder = directory(root, app)
+    present = set(files(folder))
+    candidate = folder / CANDIDATE in present
+    name = CANDIDATE if candidate else "design.json"
+    if if_present and folder / name not in present:
+        return "No manifest yet. Create design.json in the approved draft."
+    data = read(folder, candidate=candidate)
+    check_pages(folder / "frontend", data["pages"])
+    return f"{name}: JSON, journey structure and {len(data['pages'])} page paths valid. Chrome pending."
 
 
 def destinations(root, app, site):
@@ -198,27 +254,35 @@ def destinations(root, app, site):
     return result
 
 
-def preflight(root, app, wireframe):
-    folder = directory(root, app)
+def preflight(root, app, wireframe, *, proposal=None, draft=None):
+    folder = directory(root, draft or app)
     stamp = fingerprint(folder)
-    data = read(folder)
+    if (folder / CANDIDATE).exists():
+        raise Defect(f"Remove temporary {CANDIDATE} before draft handoff")
+    data = read(folder) if proposal is None else proposal
     site = folder / "frontend"
     targets = destinations(root, app, site)
     key = uuid.uuid4().hex
     store = safe(root / ".workspace/previews" / app / key)
     store.mkdir(parents=True, mode=0o700)
     shutil.copytree(site, store / "frontend")
-    proof = capture(root, store / "frontend", data["pages"], store)
+    options = {}
+    pages = data["pages"]
+    if proposal is not None:
+        pages = [dict(p, flows=[]) for p in pages if p["id"] in data["preview"]]
+        options.update(sample=True, tokens=data["tokens"])
+    proof = capture(root, store / "frontend", pages, store, **options)
     if stamp != fingerprint(folder) or fingerprint(site) != fingerprint(store / "frontend"):
         raise ValueError("Draft changed during preflight")
     record = dict(data, wireframe=wireframe, targets=targets, source=stamp, proof=proof)
     (store / "design-manifest.json").write_text(json.dumps(record, ensure_ascii=False, indent=2))
-    return dict(key=key, digest=fingerprint(store), source=stamp, pages=len(data["pages"]),
+    return dict(key=key, digest=fingerprint(store), source=stamp, pages=len(pages),
+                **({"draft": draft} if draft else {}),
                 replace=[name for name, old in targets.items() if old is not None])
 
 
 def preview(root, app, receipt):
-    draft = directory(root, app)
+    draft = directory(root, receipt.get("draft", app))
     if not re.fullmatch("[a-f0-9]{32}", receipt["key"]):
         raise ValueError("Invalid preview")
     folder = safe(root / ".workspace/previews" / app / receipt["key"])
@@ -263,7 +327,8 @@ def promote(root, app, receipt, *, publish=None):
         shutil.copytree(store, stage)
         if fingerprint(stage) != receipt["digest"]:
             raise ValueError("Reviewed preview changed during staging")
-        browser(root, documents=dict(documents(record)), target=str(stage))
+        if not receipt.get("draft"):
+            browser(root, documents=dict(documents(record)), target=str(stage))
         target = safe(root / "applications" / app / "app")
         replacements = work / "next"
         shutil.copytree(stage / "frontend", replacements)
